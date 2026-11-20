@@ -114,7 +114,10 @@ func TestWithProcessGroup_KillsChildrenIgnoringSIGTERM(t *testing.T) {
 	}
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		if err == nil {
+			t.Error("cancelled run returned nil, want an error")
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run did not return after cancel")
 	}
