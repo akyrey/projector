@@ -489,3 +489,53 @@ func TestRunner_Run_ArrayCmd_DryRun(t *testing.T) {
 		t.Errorf("expected at least 2 [dry-run] lines for array cmd; got %d in: %q", dryRunCount, got)
 	}
 }
+
+// TestRunner_RunConcurrent_PrefixKeepsSplitLinesWhole verifies that a line
+// written in several chunks gets one prefix, and that a final line without a
+// trailing newline is still printed once.
+func TestRunner_RunConcurrent_PrefixKeepsSplitLinesWhole(t *testing.T) {
+	// Arrange
+	var out bytes.Buffer
+	r := runner.New(nil, &out, &out)
+	split := "printf 'abc'; sleep 0.2; printf 'def\\nghi'; sleep 0.2; printf 'jkl'"
+	targets := []runner.Target{
+		{Name: "proj-a", Dir: t.TempDir(), Command: config.Command{Cmd: config.NewStringOrList(split)}},
+		{Name: "proj-b", Dir: t.TempDir(), Command: config.Command{Cmd: config.NewStringOrList("echo other")}},
+	}
+
+	// Act
+	if err := r.RunConcurrent(context.Background(), targets); err != nil {
+		t.Fatalf("RunConcurrent: %v", err)
+	}
+
+	// Assert
+	var aLines []string
+	for _, line := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
+		if strings.Contains(line, "proj-a") {
+			aLines = append(aLines, line[strings.Index(line, "proj-a"):])
+		}
+	}
+	want := []string{"proj-a] abcdef", "proj-a] ghijkl"}
+	if strings.Join(stripANSI(aLines), "|") != strings.Join(want, "|") {
+		t.Errorf("proj-a lines = %q, want %q (full output %q)", aLines, want, out.String())
+	}
+}
+
+// stripANSI removes color escape sequences from each line.
+func stripANSI(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		var b strings.Builder
+		for j := 0; j < len(l); j++ {
+			if l[j] == 0x1b {
+				for j < len(l) && l[j] != 'm' {
+					j++
+				}
+				continue
+			}
+			b.WriteByte(l[j])
+		}
+		out[i] = b.String()
+	}
+	return out
+}

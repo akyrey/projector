@@ -197,10 +197,8 @@ func (r *Runner) RunConcurrentWithDeps(ctx context.Context, targets []DepTarget)
 		// is also prefixed with the project name.
 		sub := &Runner{stdout: pw, stderr: pw, processGroup: r.processGroup}
 		g.Go(func() error {
-			if err := sub.RunWithDeps(gctx, dt.Target, dt.Commands); err != nil {
-				return fmt.Errorf("[%s] %w", dt.Target.Name, err)
-			}
-			return nil
+			err := sub.RunWithDeps(gctx, dt.Target, dt.Commands)
+			return finishPrefixed(dt.Target.Name, pw, err)
 		})
 	}
 
@@ -211,8 +209,8 @@ func (r *Runner) RunConcurrentWithDeps(ctx context.Context, targets []DepTarget)
 // with the target's name. All targets are started at the same time and the function
 // blocks until all have finished (or the context is cancelled).
 //
-// If any target fails, the other targets are allowed to finish before the first
-// error is returned (errgroup does not cancel siblings).
+// If any target fails, the shared context is cancelled, which stops the other
+// targets; the first error is returned once all have exited.
 func (r *Runner) RunConcurrent(ctx context.Context, targets []Target) error {
 	if len(targets) == 0 {
 		return nil
@@ -239,14 +237,25 @@ func (r *Runner) RunConcurrent(ctx context.Context, targets []Target) error {
 		i, t := i, t // capture loop variables
 		pw := newPrefixWriter(r.stdout, &mu, t.Name, colorFor(i))
 		g.Go(func() error {
-			if err := r.runTarget(gctx, t, nil, pw, pw); err != nil {
-				return fmt.Errorf("[%s] %w", t.Name, err)
-			}
-			return nil
+			err := r.runTarget(gctx, t, nil, pw, pw)
+			return finishPrefixed(t.Name, pw, err)
 		})
 	}
 
 	return g.Wait()
+}
+
+// finishPrefixed flushes a target's last unterminated output line and labels
+// its error with the target name.
+func finishPrefixed(name string, pw *prefixWriter, runErr error) error {
+	flushErr := pw.Flush()
+	if runErr != nil {
+		return fmt.Errorf("[%s] %w", name, runErr)
+	}
+	if flushErr != nil {
+		return fmt.Errorf("[%s] write output: %w", name, flushErr)
+	}
+	return nil
 }
 
 // runTarget executes a single target and then its follow-ups, reading from inR
