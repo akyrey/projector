@@ -336,9 +336,20 @@ func (e *env) stream(id string) []sseEvent {
 	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
 		e.t.Fatalf("content type = %q", ct)
 	}
+	return readEvents(e.t, resp.Body)
+}
+
+// maxEventLine bounds one SSE line in tests: a reset carries the whole
+// buffered output (2 MiB by default), JSON-escaped.
+const maxEventLine = 16 << 20
+
+// readEvents parses server-sent events from body until the "end" event.
+func readEvents(t *testing.T, body io.Reader) []sseEvent {
+	t.Helper()
 	var events []sseEvent
 	var cur sseEvent
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(body)
+	sc.Buffer(make([]byte, 0, 64<<10), maxEventLine)
 	for sc.Scan() {
 		line := sc.Text()
 		switch {
@@ -354,7 +365,7 @@ func (e *env) stream(id string) []sseEvent {
 			cur = sseEvent{}
 		}
 	}
-	e.t.Fatalf("stream ended without an end event: %v (%v)", events, sc.Err())
+	t.Fatalf("stream ended without an end event: %d events (%v)", len(events), sc.Err())
 	return nil
 }
 
@@ -458,4 +469,45 @@ func TestGraphEndpoint(t *testing.T) {
 	if want := (app.DepEdge{From: "web", FromCommand: "start", To: "api", ToCommand: "start"}); g.Edges[0] != want {
 		t.Errorf("edge = %+v, want %+v", g.Edges[0], want)
 	}
+}
+
+// TestStreamAfterLaggingEndsWithFinalOutput makes the handler fall behind (the
+// client reads nothing until the run is over), so it is dropped and must
+// resubscribe; the client must still end up with the run's final output.
+func TestStreamAfterLaggingEndsWithFinalOutput(t *testing.T) {
+	// Arrange: ~3 MiB in 1 KiB writes, more than socket buffers and the
+	// subscriber backlog hold.
+	e := newEnv(t, nil)
+	e.addProject("api", &config.Config{Commands: map[string]config.Command{
+		"spam": cmd(`for i in $(seq 1 3000); do printf '%01000d\n' "$i"; done; echo END`),
+	}})
+	info := decode[runs.Info](t, e.do(http.MethodPost, "/api/runs", `{"project":"api","command":"spam"}`), http.StatusCreated)
+	resp := e.do(http.MethodGet, "/api/runs/"+info.ID+"/stream", "")
+
+	// Act: read only once the run has finished.
+	waitForStatus(t, e, info.ID, runs.Succeeded)
+	events := readEvents(t, resp.Body)
+
+	// Assert
+	if got := outputOf(t, events); !strings.HasSuffix(got, "\nEND\n") {
+		t.Errorf("final output ends with %q, want the run's last line", got[max(0, len(got)-40):])
+	}
+	if end := endInfo(t, events); end.Status != runs.Succeeded {
+		t.Errorf("end = %+v, want succeeded", end)
+	}
+}
+
+// waitForStatus polls the run list until run id reaches want.
+func waitForStatus(t *testing.T, e *env, id string, want runs.Status) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, r := range decode[[]runs.Info](t, e.do(http.MethodGet, "/api/runs", ""), http.StatusOK) {
+			if r.ID == id && r.Status == want {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("run %s did not reach %s", id, want)
 }

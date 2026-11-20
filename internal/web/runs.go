@@ -134,9 +134,13 @@ func (s *Server) streamRun(w http.ResponseWriter, r *http.Request) {
 			// Either way a fresh snapshot makes the client's copy complete.
 			unsubscribe()
 			snapshot, ch, unsubscribe = run.Subscribe()
-			if run.Info().Status != runs.Running {
-				_ = sendEvent(w, rc, "reset", string(snapshot))
-				_ = sendEvent(w, rc, "end", run.Info())
+			if info := run.Info(); info.Status != runs.Running {
+				// The run may have finished after the Subscribe above, so that
+				// snapshot can miss its last output. Once finished, the output
+				// is final: take it again.
+				final, _, _ := run.Subscribe()
+				_ = sendEvent(w, rc, "reset", string(final))
+				_ = sendEvent(w, rc, "end", info)
 				return
 			}
 			text, pending = splitUTF8(snapshot)
