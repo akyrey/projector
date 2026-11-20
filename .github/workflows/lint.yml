@@ -28,5 +28,7 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@v9.2.0
         with:
-          version: latest
+          # Pinned so new linter releases cannot break CI on unchanged code.
+          # Bump deliberately after running that version locally.
+          version: v2.15.0
           args: --timeout 5m
