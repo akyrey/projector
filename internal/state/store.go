@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/akyrey/projector/internal/fsutil"
 )
 
 const (
@@ -24,6 +26,9 @@ const (
 
 	// fileKeyLen is the number of hex characters of the path hash used as file name.
 	fileKeyLen = 16
+
+	// stateFileMode keeps state files private to the user.
+	stateFileMode = 0o600
 )
 
 // projectFile is the on-disk format: the steps applied in one project directory.
@@ -145,20 +150,7 @@ func (s *Store) write(projectDir string, pf *projectFile) error {
 		return fmt.Errorf("marshal state: %w", err)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp state file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }() // no-op after a successful rename
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write state: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close state: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := fsutil.WriteFileAtomic(path, data, stateFileMode); err != nil {
 		return fmt.Errorf("save state %s: %w", path, err)
 	}
 	return nil

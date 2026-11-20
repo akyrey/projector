@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/akyrey/projector/internal/fsutil"
 )
 
 const (
@@ -18,6 +20,9 @@ const (
 
 	// GlobalConfigName is the filename for the global config.
 	GlobalConfigName = "config.yaml"
+
+	// configFileMode is the permission of saved config files.
+	configFileMode = 0o644
 )
 
 // ErrConfigNotFound is returned when a config file does not exist.
@@ -42,18 +47,20 @@ func LoadFile(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// SaveFile writes cfg to path, creating parent directories as needed.
+// SaveFile writes cfg to path, creating parent directories as needed. An
+// existing file keeps its comments and key order (see marshalPreserving), is
+// replaced atomically, and stays a symlink if it is one.
 func SaveFile(path string, cfg *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
 
-	data, err := yaml.Marshal(cfg)
+	data, err := marshalPreserving(path, cfg)
 	if err != nil {
-		return fmt.Errorf("marshal config: %w", err)
+		return err
 	}
 
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(path, data, configFileMode); err != nil {
 		return fmt.Errorf("write config %s: %w", path, err)
 	}
 
