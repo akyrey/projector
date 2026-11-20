@@ -38,6 +38,7 @@ internal/
   runs/                     # background runs for the dashboard: output buffer + subscribers
   web/                      # `projector serve`: JSON API, SSE, auth, embedded frontend
   editor/                   # $EDITOR integration
+  fsutil/                   # atomic file writes (config and state files)
 ```
 
 Packages follow standard Go layout: `cmd/` for binaries, `internal/` for all
@@ -66,7 +67,8 @@ application code (not intended to be imported by external packages).
   come in through an injected `PendingFunc`, so it imports neither config nor state.
 - Dependencies flow inward: `cli → app, web, config, project, runner, editor,
   state, status`; `web → app, runs, runner, status`; `app → config, project,
-  runner, state, status`. Inner packages must not import `cli`, `web` or `app`.
+  runner, state, status`; `config, state → fsutil`. Inner packages must not
+  import `cli`, `web` or `app`.
 
 ## Config types
 
@@ -164,6 +166,10 @@ services section below.
 - Use `existing.Cmd.IsEmpty()` (not `== ""`) to detect unset `cmd` in
   `expandServices` and anywhere else that checks whether a command has been
   given an explicit shell string.
+
+`SaveFile` merges the new content into the existing YAML node tree
+(`internal/config/yamlmerge.go`), so comments, key order and scalar styles
+survive, then writes with `fsutil.WriteFileAtomic` (follows symlinks).
 
 ## Config hierarchy
 

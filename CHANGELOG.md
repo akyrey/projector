@@ -7,6 +7,19 @@ All notable changes to projector are documented here. The format follows
 Releases take their notes from the matching `## [vX.Y.Z]` section below, so
 add a section before pushing a tag.
 
+## [Unreleased]
+
+### Fixed
+
+- Output of commands run in several projects at once no longer splits a line
+  across several prefixed lines when it arrives in chunks, and no longer adds
+  a line break after a partial line.
+- The dashboard no longer risks dropping the end of a run's output when the
+  browser fell behind just as the run finished.
+- Saving a config file (`project add`/`remove`, config commands) keeps its
+  comments and key order, replaces the file atomically, and keeps a symlinked
+  config file a symlink.
+
 ## [v0.1.0] - 2026-10-09
 
 ### Added
