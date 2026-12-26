@@ -9,6 +9,13 @@ add a section before pushing a tag.
 
 ## [Unreleased]
 
+### Changed
+
+- `projector list` prints one line per command, with aliases next to the
+  command they stand for instead of repeated as separate entries. `projector
+  list <command>` shows one full definition and `projector list -v` all of
+  them.
+
 ### Fixed
 
 - Output of commands run in several projects at once no longer splits a line

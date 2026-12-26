@@ -517,10 +517,22 @@ The server is for your machine only:
 ### Listing resolved commands
 
 ```bash
-projector list
+projector list           # one line per command
+projector list start     # full definition of one command (aliases work too)
+projector list -v        # full definition of every command
 ```
 
-Shows all commands available in the current context after merging all applicable config files.
+```
+Available commands (4):
+
+  artisan (art)  Run artisan in the container
+  composer       $ docker compose exec laravel.test composer
+  down (stop)    Stop all services
+  start (s, up)  Start Laravel via Sail
+```
+
+Shows the commands available in the current context after merging all applicable
+config files. A command without a description shows what it runs (`$ ...`).
 
 ### Shell completions
 
@@ -572,6 +584,7 @@ projector/
 │   │   ├── root.go             # root command, global --pwd flag, shorthand dispatch
 │   │   ├── run.go              # `projector run` + shared runCommand logic
 │   │   ├── list.go             # `projector list`
+│   │   ├── list_render.go      # list output: summary lines and command details
 │   │   ├── status.go           # `projector status`
 │   │   ├── serve.go            # `projector serve`
 │   │   ├── project.go          # `projector project add/remove/list`
