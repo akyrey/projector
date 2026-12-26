@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/akyrey/projector/internal/config"
@@ -103,5 +104,19 @@ func TestMergeEnv_OverridePrecedence(t *testing.T) {
 	}
 	if result["C"] != "override-c" {
 		t.Errorf("C: want override-c, got %q", result["C"])
+	}
+}
+
+func TestLoadDotEnvFile_ErrorDoesNotLeakTheLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vars")
+	if err := os.WriteFile(path, []byte("A=1\nhunter2-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.LoadDotEnvFile(path)
+	if err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("err = %v, want it to name line 2", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("error leaks the line: %v", err)
 	}
 }

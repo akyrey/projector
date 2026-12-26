@@ -51,7 +51,8 @@ func LoadDotEnvFile(path string) (map[string]string, error) {
 		// Require KEY=VALUE format.
 		idx := strings.IndexByte(line, '=')
 		if idx < 1 {
-			return nil, fmt.Errorf("%s line %d: expected KEY=VALUE, got %q", path, lineNum, line)
+			// Never quote the line: it may hold (part of) a secret.
+			return nil, fmt.Errorf("%s line %d: expected KEY=VALUE", path, lineNum)
 		}
 
 		key := strings.TrimSpace(line[:idx])
