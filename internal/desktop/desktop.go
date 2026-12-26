@@ -107,7 +107,7 @@ func Run(version string) error {
 		OnShutdown: s.shutdown,
 		Assets:     application.AssetOptions{Handler: http.HandlerFunc(s.serveHTTP)},
 		Mac:        application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
-		Linux:      application.LinuxOptions{ProgramName: "projector"},
+		Linux:      application.LinuxOptions{ApplicationID: appID},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID:               appID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) { s.showWindow() },

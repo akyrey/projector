@@ -89,7 +89,7 @@ homebrew_casks:
   - name: projector
     homepage: https://github.com/akyrey/projector
     description: "Run project commands across multiple directories"
-    license: MIT
+    license: GPL-3.0-only
     repository:
       owner: akyrey
       name: homebrew-tap

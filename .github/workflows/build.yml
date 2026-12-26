@@ -106,43 +106,6 @@ jobs:
           make e2e
 
   desktop:
-    # The window needs CGO and the platform's web view, so it builds natively.
-    name: Desktop (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-24.04]
-
-    steps:
-      - name: Check out code
-        uses: actions/checkout@v6
-
-      - name: Install Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: 'stable'
-          check-latest: true
-
-      - name: Install Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install GTK and WebKit
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-
-      - name: Vet
-        run: go vet -tags desktop ./internal/desktop ./internal/cli
-
-      - name: Build the app (macOS)
-        if: runner.os == 'macOS'
-        run: make desktop DESKTOP_ARCHS="arm64 amd64" && codesign --verify bin/Projector.app
-
-      - name: Build the app (Linux)
-        if: runner.os == 'Linux'
-        run: make web && go build -tags 'embedui desktop' -o bin/projector ./cmd/projector
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yml

@@ -1,0 +1,11 @@
+# Ubuntu 23.10+ lets programs create user namespaces only when a profile says
+# so. WebKit needs them for its own sandbox: without this the window stays
+# empty. Nothing else is restricted.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile projector-app /usr/bin/projector flags=(unconfined) {
+  userns,
+
+  include if exists <local/projector-app>
+}

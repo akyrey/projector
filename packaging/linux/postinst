@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+profile=/etc/apparmor.d/projector-app
+if [ "$1" = configure ] && [ -f "$profile" ] && [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null; then
+	# Older AppArmor versions do not know this kind of profile, nor need it.
+	apparmor_parser --replace --write-cache "$profile" || echo "projector-app: could not load $profile" >&2
+fi

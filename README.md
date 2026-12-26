@@ -27,6 +27,26 @@ Each project's output is prefixed with its name and colored distinctly. All thre
 
 ## Installation
 
+### Desktop app
+
+For people who would rather not use a terminal. On a Mac, with
+[Homebrew](https://brew.sh):
+
+```bash
+brew install --cask akyrey/tap/projector-app
+```
+
+On Ubuntu 24.04 or later, download the `.deb` for your processor (`amd64` for
+most computers) from the [Releases](https://github.com/akyrey/projector/releases)
+page, then:
+
+```bash
+sudo apt install ./projector-app_*_amd64.deb
+```
+
+The Ubuntu package also includes the `projector` command. On a Mac that is a
+separate cask, `akyrey/tap/projector`.
+
 ### From source
 
 ```bash
@@ -546,20 +566,22 @@ The server is for your machine only:
 ### Desktop app
 
 The same dashboard in its own window, for people who would rather not use a
-terminal. It is built from source for now (macOS, needs Node and Xcode's command
-line tools):
+terminal. See [Installation](#installation) for the packages. To build it from
+source (needs Node, and Xcode's command line tools on a Mac or
+`libgtk-4-dev libwebkitgtk-6.0-dev dpkg-dev` on Ubuntu):
 
 ```bash
-make desktop                 # produces bin/Projector.app
-open bin/Projector.app
+make desktop                 # macOS: produces bin/Projector.app
+make deb                     # Ubuntu: produces bin/projector-app_<version>_<arch>.deb
 ```
 
-It opens no port. Apps started from Finder have a minimal environment, so
+It opens no port. Apps started from Finder or a dock have a minimal environment, so
 commands get the one of your login shell (`$SHELL -ilc`), started in the
 project's folder: they find the same tools as in a terminal, with the versions
 that mise or asdf choose for that project. Quitting while commands are running
 asks first, then stops them. A notification tells you when a command ends while
-you are in another app (macOS asks for permission the first time). The app logs to `~/Library/Logs/projector.log`.
+you are in another app (macOS asks for permission the first time). The app logs to
+`~/Library/Logs/projector.log`, or `~/.cache/projector/projector.log` on Linux.
 
 ### Listing resolved commands
 
@@ -612,6 +634,7 @@ projector completion powershell | Out-String | Invoke-Expression
 make build        # build ./bin/projector with the dashboard (needs Node)
 make build-cli    # the same without the dashboard's page
 make desktop      # build bin/Projector.app (macOS)
+make deb          # build the app's package (Ubuntu)
 make install      # install to $GOPATH/bin
 make test         # run tests
 make test-web     # run the frontend's unit tests
@@ -685,7 +708,7 @@ projector/
 │   └── editor/
 │       └── editor.go           # $VISUAL / $EDITOR / fallback resolution
 ├── web/                        # dashboard frontend: Svelte + TypeScript, embedded with -tags embedui
-├── packaging/                  # app icon and macOS bundle files
+├── packaging/                  # app icon, macOS bundle, Homebrew cask, Ubuntu package
 ├── .goreleaser.yaml
 ├── Makefile
 ├── go.mod

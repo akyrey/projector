@@ -1,0 +1,126 @@
+name: desktop
+
+# Builds the desktop app's packages. The window needs CGO and the platform's
+# web view, so each one is built on its own system.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS app
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the version comes from the tags
+
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          check-latest: true
+
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Vet
+        run: go vet -tags desktop ./internal/desktop ./internal/cli
+
+      - name: Build the app
+        run: make desktop-zip DESKTOP_ARCHS="arm64 amd64" && codesign --verify bin/Projector.app
+
+      - name: Check the Homebrew cask
+        run: |
+          mkdir "$RUNNER_TEMP/Casks" # brew applies its cask rules by folder name
+          packaging/homebrew/render-cask.sh 1.2.3 bin/projector-app_*_macos.zip > "$RUNNER_TEMP/Casks/projector-app.rb"
+          brew style "$RUNNER_TEMP/Casks/projector-app.rb"
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: projector-app-macos
+          path: bin/projector-app_*_macos.zip
+          if-no-files-found: error
+
+  linux:
+    name: Ubuntu package (${{ matrix.arch }})
+    # The oldest Ubuntu supported: the package needs its libraries or newer.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the version comes from the tags
+
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          check-latest: true
+
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev dpkg-dev desktop-file-utils xvfb dbus imagemagick
+
+      - name: Vet
+        run: go vet -tags desktop ./internal/desktop ./internal/cli
+
+      - name: Build the package
+        run: |
+          shellcheck packaging/linux/*.sh packaging/linux/postinst packaging/linux/postrm
+          desktop-file-validate packaging/linux/io.github.akyrey.projector.desktop
+          make deb
+          dpkg-deb --info bin/projector-app_*.deb
+          dpkg-deb --contents bin/projector-app_*.deb
+
+      - name: Install it and open the window
+        run: |
+          sudo apt-get install -y ./bin/projector-app_*.deb
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          projector --version
+          packaging/linux/smoke-test.sh window.png
+
+      - name: Upload the screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshot-${{ matrix.arch }}
+          path: window.png
+          if-no-files-found: ignore
+
+      - name: Remove it
+        run: sudo apt-get purge -y projector-app && test ! -e /etc/apparmor.d/projector-app
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: projector-app-linux-${{ matrix.arch }}
+          path: bin/projector-app_*.deb
+          if-no-files-found: error

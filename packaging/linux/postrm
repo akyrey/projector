@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -e /sys/kernel/security/apparmor/profiles ] && command -v apparmor_parser >/dev/null; then
+	# The profile file is a conffile: it stays until the package is purged.
+	apparmor_parser --remove /etc/apparmor.d/projector-app 2>/dev/null || true
+fi

@@ -5,6 +5,7 @@ VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "
 LDFLAGS    := -X main.version=$(VERSION) -s -w
 
 APP           := bin/Projector.app
+APP_ZIP        = bin/projector-app_$(APP_VERSION)_macos.zip
 MACOS_MIN     := 13.0
 # Info.plist wants a plain version: v0.5.0 → 0.5.0, v0.4.0-3-gabc → 0.4.0.
 APP_VERSION    = $(shell echo '$(VERSION)' | sed -E 's/^v//; s/-.*//; s/^[^0-9].*/0.0.0/')
@@ -13,7 +14,7 @@ DESKTOP_ARCHS ?= $(shell go env GOARCH)
 DESKTOP_ENV   := CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) \
 	CGO_CFLAGS=-mmacosx-version-min=$(MACOS_MIN) CGO_LDFLAGS=-mmacosx-version-min=$(MACOS_MIN)
 
-.PHONY: all build build-cli web desktop icon install test test-web check-web e2e test-race test-cover lint vet fmt clean help
+.PHONY: all build build-cli web desktop desktop-zip deb icon install test test-web check-web e2e test-race test-cover lint vet fmt clean help
 
 ## all: build the binary (default target)
 all: build
@@ -48,6 +49,17 @@ desktop: web
 	sed 's/@VERSION@/$(APP_VERSION)/g' packaging/macos/Info.plist > $(APP)/Contents/Info.plist
 	cp packaging/macos/projector.icns $(APP)/Contents/Resources/projector.icns
 	codesign --force --sign - $(APP)
+
+## desktop-zip: zip bin/Projector.app for a release (macOS)
+desktop-zip: desktop
+	rm -f $(APP_ZIP)
+	ditto -c -k --keepParent $(APP) $(APP_ZIP)
+	@echo $(APP_ZIP)
+
+## deb: build the app's package in bin/ (Ubuntu/Debian; needs libgtk-4-dev, libwebkitgtk-6.0-dev, dpkg-dev)
+deb: web
+	CGO_ENABLED=1 go build -tags 'embedui desktop' -ldflags "$(LDFLAGS)" -o bin/projector-desktop $(CMD)
+	packaging/linux/build-deb.sh $(VERSION) bin/projector-desktop bin
 
 ## icon: re-render the app icons from packaging/icon/projector.svg (macOS + ImageMagick)
 icon:

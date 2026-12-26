@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Projector
+Comment=Run your projects' commands
+Exec=/usr/bin/projector desktop
+Icon=projector
+Terminal=false
+Categories=Development;
+Keywords=project;command;docker;
+StartupWMClass=io.github.akyrey.projector

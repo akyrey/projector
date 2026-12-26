@@ -11,8 +11,10 @@ add a section before pushing a tag.
 
 ### Added
 
-- **Desktop app** (`make desktop`, macOS for now): the dashboard in its own
-  window, for people who would rather not use a terminal. No port is opened.
+- **Desktop app** for macOS and Ubuntu 24.04+: the dashboard in its own window,
+  for people who would rather not use a terminal. Install it with `brew install
+  --cask akyrey/tap/projector-app` or the `.deb` attached to the release. No
+  port is opened.
   Commands get the environment of your login shell, started in the project's
   folder, so they find the same tools as in a terminal. Quitting while commands
   run asks first, then stops them.

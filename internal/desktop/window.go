@@ -26,6 +26,9 @@ func (s *shell) openWindow(url string, saved *Bounds) {
 			e.Cancel()
 		}
 	})
+	w.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		slog.Info("page ready") // packaging/linux/smoke-test.sh waits for it
+	})
 	if place != nil {
 		s.placeWhenReady(w, *place)
 	}

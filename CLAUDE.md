@@ -13,7 +13,8 @@ from a hierarchy of YAML config files (global → ancestor dirs → cwd).
 ```bash
 make build        # build ./bin/projector with the frontend embedded (needs node)
 make build-cli    # the same without the frontend
-make desktop      # build bin/Projector.app (macOS)
+make desktop      # build bin/Projector.app (macOS); desktop-zip also zips it
+make deb          # build the app's .deb (Ubuntu only)
 make test         # go test ./...
 make test-web     # vitest for web/src/lib
 make check-web    # svelte-check
@@ -48,7 +49,7 @@ internal/
   editor/                   # $EDITOR integration
   fsutil/                   # atomic file writes (config and state files)
 web/                        # frontend: Svelte 5 + TypeScript + Vite (Go package ui)
-packaging/                  # app icon, macOS bundle files
+packaging/                  # app icon, macOS bundle, Homebrew cask, .deb
 ```
 
 Packages follow standard Go layout: `cmd/` for binaries, `internal/` for all
@@ -421,6 +422,22 @@ versions apply. Notifications are sent from Go (`runFinished`, through
 `web.WithOnRunFinished`), so the page must not notify when `info.desktop`; a click
 on one reaches the page as a `projector:show-run` event. `mayQuit` guards both quitting and closing the window while
 commands run.
+
+### Packages
+
+`.github/workflows/desktop.yml` builds the app for `build.yml` and `release.yml`:
+the macOS zip, and a `.deb` per architecture that it installs and opens on a
+virtual screen (`packaging/linux/smoke-test.sh`, which waits for the "page
+ready" log line and uploads a screenshot). The `.deb` can only be tested there.
+It is built on the oldest supported Ubuntu, since its dependencies come from
+the build machine. It ships an AppArmor profile because Ubuntu 24.04 blocks the
+user namespaces WebKit's sandbox needs. The `.desktop` file is named after
+`appID`, which is how the desktop finds the window's icon.
+
+The cask is `projector-app`, separate from the CLI's `projector`, which
+goreleaser publishes; `release-app` in `release.yml` renders it from
+`packaging/homebrew/projector-app.rb.tmpl`. The app is ad-hoc signed, so the cask
+removes the quarantine flag.
 
 ## Error handling
 
