@@ -7,6 +7,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -43,6 +44,12 @@ func WithMaxRunning(n int) Option {
 	return func(s *Server) { s.runOpts = append(s.runOpts, runs.WithMaxRunning(n)) }
 }
 
+// WithHead adds html to the page's <head>. The content security policy still
+// applies: scripts must come from this server.
+func WithHead(html string) Option {
+	return func(s *Server) { s.extraHead = html }
+}
+
 // Server is the dashboard's http.Handler.
 type Server struct {
 	app            *app.App
@@ -50,6 +57,7 @@ type Server struct {
 	token          string
 	listContainers ContainerLister
 	runOpts        []runs.Option
+	extraHead      string
 	handler        http.Handler
 
 	closeOnce sync.Once
@@ -79,7 +87,7 @@ func (s *Server) routes() http.Handler {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /{$}", serveFile(static, "index.html"))
+	mux.Handle("GET /{$}", s.servePage(static))
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 
 	mux.HandleFunc("GET /api/projects", s.listProjects)
@@ -99,6 +107,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handler.ServeHTTP(w, r)
 }
 
+// Running returns how many runs are in progress.
+func (s *Server) Running() int { return s.runs.Running() }
+
 // Shutdown ends open output streams, stops all runs and waits for them to
 // finish or for ctx to end.
 func (s *Server) Shutdown(ctx context.Context) error {
@@ -106,10 +117,18 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return s.runs.Shutdown(ctx)
 }
 
-func serveFile(fsys fs.FS, name string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func (s *Server) servePage(static fs.FS) http.Handler {
+	page, err := fs.ReadFile(static, "index.html")
+	if err != nil {
+		panic(err) // the embedded tree is fixed at build time
+	}
+	page = bytes.Replace(page, []byte("</head>"), []byte(s.extraHead+"</head>"), 1)
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		http.ServeFileFS(w, r, fsys, name)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if _, err := w.Write(page); err != nil {
+			log.Printf("write response: %v", err)
+		}
 	})
 }
 

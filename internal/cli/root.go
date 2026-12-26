@@ -9,6 +9,7 @@ import (
 
 	"github.com/akyrey/projector/internal/app"
 	"github.com/akyrey/projector/internal/config"
+	"github.com/akyrey/projector/internal/desktop"
 	"github.com/akyrey/projector/internal/project"
 )
 
@@ -106,6 +107,7 @@ Examples:
 	root.AddCommand(newProjectCmd(d))
 	root.AddCommand(newStatusCmd(d))
 	root.AddCommand(newServeCmd(d))
+	root.AddCommand(newDesktopCmd(version))
 	root.AddCommand(newConfigCmd(d))
 	root.AddCommand(newCompletionCmd(root))
 
@@ -113,6 +115,9 @@ Examples:
 	// Extra args after -- are forwarded to the command.
 	root.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 && !d.flags.choose {
+			if desktop.LaunchedFromBundle(os.Args[0]) {
+				return desktop.Run(version)
+			}
 			return cmd.Help()
 		}
 		dashIdx := cmd.ArgsLenAtDash()

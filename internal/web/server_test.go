@@ -511,3 +511,23 @@ func waitForStatus(t *testing.T, e *env, id string, want runs.Status) {
 	}
 	t.Fatalf("run %s did not reach %s", id, want)
 }
+
+func TestWithHead_AddsToThePage(t *testing.T) {
+	const tag = `<script type="module" src="/extra.js"></script>`
+	e := newEnvWith(t, nil, web.WithHead(tag))
+	resp, err := http.Get(e.srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), tag+"</head>") {
+		t.Errorf("page has no %s in its head", tag)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q", got)
+	}
+}

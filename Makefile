@@ -4,7 +4,16 @@ CMD        := ./cmd/projector
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS    := -X main.version=$(VERSION) -s -w
 
-.PHONY: all build install test test-js test-race test-cover lint vet fmt clean help
+APP           := bin/Projector.app
+MACOS_MIN     := 13.0
+# Info.plist wants a plain version: v0.5.0 → 0.5.0, v0.4.0-3-gabc → 0.4.0.
+APP_VERSION    = $(shell echo '$(VERSION)' | sed -E 's/^v//; s/-.*//; s/^[^0-9].*/0.0.0/')
+# Architectures in the app; "arm64 amd64" makes a universal binary.
+DESKTOP_ARCHS ?= $(shell go env GOARCH)
+DESKTOP_ENV   := CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) \
+	CGO_CFLAGS=-mmacosx-version-min=$(MACOS_MIN) CGO_LDFLAGS=-mmacosx-version-min=$(MACOS_MIN)
+
+.PHONY: all build desktop icon install test test-js test-race test-cover lint vet fmt clean help
 
 ## all: build the binary (default target)
 all: build
@@ -13,6 +22,23 @@ all: build
 build:
 	@mkdir -p bin
 	go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) $(CMD)
+
+## desktop: build bin/Projector.app (macOS; DESKTOP_ARCHS="arm64 amd64" for a universal app)
+desktop:
+	rm -rf $(APP)
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
+	for arch in $(DESKTOP_ARCHS); do \
+		GOARCH=$$arch $(DESKTOP_ENV) go build -tags desktop -ldflags "$(LDFLAGS)" \
+			-o bin/projector-desktop-$$arch $(CMD) || exit 1; \
+	done
+	lipo -create -output $(APP)/Contents/MacOS/$(BINARY) $(foreach arch,$(DESKTOP_ARCHS),bin/projector-desktop-$(arch))
+	sed 's/@VERSION@/$(APP_VERSION)/g' packaging/macos/Info.plist > $(APP)/Contents/Info.plist
+	cp packaging/macos/projector.icns $(APP)/Contents/Resources/projector.icns
+	codesign --force --sign - $(APP)
+
+## icon: re-render the app icons from packaging/icon/projector.svg (macOS + ImageMagick)
+icon:
+	packaging/icon/build.sh
 
 ## install: install the binary to $GOPATH/bin (or ~/go/bin)
 install:

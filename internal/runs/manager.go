@@ -103,13 +103,7 @@ func (m *Manager) Start(spec Spec, fn Func) (*Run, error) {
 		m.mu.Unlock()
 		return nil, ErrClosed
 	}
-	running := 0
-	for _, r := range m.runs {
-		if !r.finished() {
-			running++
-		}
-	}
-	if running >= m.maxRunning {
+	if m.runningLocked() >= m.maxRunning {
 		m.mu.Unlock()
 		return nil, ErrTooManyRunning
 	}
@@ -136,6 +130,23 @@ func (m *Manager) Start(spec Spec, fn Func) (*Run, error) {
 		close(r.done) // last, so waiters observe the final state and list
 	}()
 	return r, nil
+}
+
+// Running returns how many runs are in progress.
+func (m *Manager) Running() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.runningLocked()
+}
+
+func (m *Manager) runningLocked() int {
+	running := 0
+	for _, r := range m.runs {
+		if !r.finished() {
+			running++
+		}
+	}
+	return running
 }
 
 // Get returns the run with the given id.

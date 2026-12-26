@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/akyrey/projector/internal/app"
-	"github.com/akyrey/projector/internal/runner"
 	"github.com/akyrey/projector/internal/runs"
 )
 
@@ -63,7 +62,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, out io.Writer) error {
 			// No stdin: commands run detached from any terminal, in their own
 			// process group so Stop reaches the whole tree.
-			return s.app.Run(ctx, runner.New(nil, out, out, runner.WithProcessGroup()), appReq)
+			return s.app.Run(ctx, s.app.BackgroundRunner(ctx, out), appReq)
 		})
 	switch {
 	case errors.Is(err, runs.ErrTooManyRunning):

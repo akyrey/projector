@@ -73,6 +73,10 @@ type Runner struct {
 	// processGroup runs each command in its own process group (see WithProcessGroup).
 	processGroup bool
 
+	// environ returns the environment commands in a directory start from (see
+	// WithEnviron).
+	environ func(dir string) []string
+
 	// interrupt, once closed, stops new steps from starting (see WithInterrupt).
 	interrupt <-chan struct{}
 }
@@ -88,13 +92,23 @@ func WithProcessGroup() Option {
 	return func(r *Runner) { r.processGroup = true }
 }
 
+// WithEnviron replaces projector's own environment as the base for commands:
+// environ returns it for the directory a command runs in. The .env file and the
+// command's env still apply on top.
+func WithEnviron(environ func(dir string) []string) Option {
+	return func(r *Runner) { r.environ = environ }
+}
+
 // New creates a Runner with the given I/O streams.
 // stdin is connected to single-target executions so that interactive commands
 // (e.g. "docker compose exec laravel.test php artisan tinker") work correctly.
 // Pass nil to disable stdin (appropriate for concurrent multi-target runs or
 // automated/test contexts where no terminal is available).
 func New(stdin io.Reader, stdout, stderr io.Writer, opts ...Option) *Runner {
-	r := &Runner{stdin: stdin, stdout: stdout, stderr: stderr}
+	r := &Runner{
+		stdin: stdin, stdout: stdout, stderr: stderr,
+		environ: func(string) []string { return os.Environ() },
+	}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -242,7 +256,7 @@ func (r *Runner) runPrefixed(jobs []prefixedJob) error {
 	errs := make([]error, len(sorted))
 	for i, job := range sorted {
 		pw := newPrefixWriter(r.stdout, &mu, job.name, colorFor(i))
-		sub := &Runner{stdout: pw, stderr: pw, processGroup: r.processGroup, interrupt: r.interrupt}
+		sub := &Runner{stdout: pw, stderr: pw, processGroup: r.processGroup, environ: r.environ, interrupt: r.interrupt}
 		wg.Go(func() { errs[i] = finishPrefixed(job.name, pw, job.run(sub)) })
 	}
 	wg.Wait()
@@ -322,9 +336,9 @@ func (r *Runner) runCommand(ctx context.Context, t Target, inR io.Reader, outW, 
 		return nil
 	}
 
-	// Build env: process env → .env file → command-specific vars (highest priority).
+	// Build env: base env → .env file → command-specific vars (highest priority).
 	// We build this before checking preconditions so they share the same env.
-	baseEnv := os.Environ()
+	baseEnv := slices.Clone(r.environ(t.Dir))
 
 	// Load .env from the target directory; missing file is silently skipped.
 	dotEnv, err := config.LoadDotEnv(t.Dir)

@@ -51,19 +51,19 @@ func (a *App) Info(ctx context.Context, dir string, timeout time.Duration) ([]In
 				results[i] = InfoResult{Name: item.Name, Description: item.Description, Error: ctx.Err().Error()}
 				return
 			}
-			results[i] = runInfoItem(ctx, dir, item, timeout)
+			results[i] = a.runInfoItem(ctx, dir, item, timeout)
 		}()
 	}
 	wg.Wait()
 	return results, nil
 }
 
-func runInfoItem(ctx context.Context, dir string, item config.InfoItem, timeout time.Duration) InfoResult {
+func (a *App) runInfoItem(ctx context.Context, dir string, item config.InfoItem, timeout time.Duration) InfoResult {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	out := &cappedWriter{limit: maxInfoOutput, onFull: cancel}
-	r := runner.New(nil, out, out, runner.WithProcessGroup())
+	r := a.BackgroundRunner(ctx, out)
 	err := r.Run(ctx, runner.Target{Name: item.Name, Dir: dir, Command: config.Command{Cmd: item.Cmd}})
 
 	res := InfoResult{Name: item.Name, Description: item.Description, Output: out.String()}

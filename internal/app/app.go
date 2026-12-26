@@ -4,11 +4,15 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"sort"
+	"sync"
 
 	"github.com/akyrey/projector/internal/config"
 	"github.com/akyrey/projector/internal/project"
+	"github.com/akyrey/projector/internal/runner"
 	"github.com/akyrey/projector/internal/status"
 )
 
@@ -23,15 +27,56 @@ type App struct {
 
 	// infoSlots bounds info commands running at once.
 	infoSlots chan struct{}
+
+	// environ, if set, returns the base environment for background commands in
+	// a directory.
+	environ Environ
 }
 
+// Environ returns the environment commands run from dir start with.
+type Environ func(ctx context.Context, dir string) []string
+
+// Option configures an App.
+type Option func(*App)
+
+// WithEnviron sets the environment of commands run through BackgroundRunner.
+// By default they inherit projector's own.
+func WithEnviron(environ Environ) Option { return func(a *App) { a.environ = environ } }
+
 // New creates an App backed by loader.
-func New(loader *config.Loader) *App {
-	return &App{
+func New(loader *config.Loader, opts ...Option) *App {
+	a := &App{
 		loader:    loader,
 		registry:  project.NewRegistry(loader),
 		infoSlots: make(chan struct{}, maxInfoConcurrency),
 	}
+	for _, opt := range opts {
+		opt(a)
+	}
+	return a
+}
+
+// BackgroundRunner returns a runner for commands without a terminal: they get
+// no stdin, write to out, and run in their own process group, so cancelling ctx
+// stops the whole tree. Use one per run: it looks up the environment of each
+// directory once.
+func (a *App) BackgroundRunner(ctx context.Context, out io.Writer) *runner.Runner {
+	opts := []runner.Option{runner.WithProcessGroup()}
+	if a.environ != nil {
+		var mu sync.Mutex
+		byDir := make(map[string][]string)
+		opts = append(opts, runner.WithEnviron(func(dir string) []string {
+			mu.Lock()
+			defer mu.Unlock()
+			env, ok := byDir[dir]
+			if !ok {
+				env = a.environ(ctx, dir)
+				byDir[dir] = env
+			}
+			return env
+		}))
+	}
+	return runner.New(nil, out, out, opts...)
 }
 
 // Loader returns the config loader.
