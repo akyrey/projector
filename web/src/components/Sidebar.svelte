@@ -4,14 +4,10 @@
   import type { Project } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { onadd }: { onadd: () => void } = $props();
+  let { onadd, onsearch }: { onadd: () => void; onsearch: () => void } = $props();
 
-  /** Below this many projects a filter is just noise. */
-  const FILTER_FROM = 8;
-
-  let filter = $state('');
   const projects = $derived(store.projects ?? []);
-  const shown = $derived(projects.filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase())));
+  const shortcut = $derived(store.info?.os === 'darwin' ? '⌘K' : 'Ctrl K');
 
   // The one thing worth knowing about a project from the list.
   function summary(p: Project): string {
@@ -23,12 +19,27 @@
 </script>
 
 <nav aria-label="Projects">
-  <h2>Projects</h2>
-  {#if projects.length >= FILTER_FROM}
-    <input type="search" placeholder="Find a project" aria-label="Find a project" bind:value={filter} />
+  <button class="search" onclick={onsearch}><Icon name="search" /> Search <kbd class="muted">{shortcut}</kbd></button>
+  {#if store.favourites.length}
+    <h2>Favourites</h2>
+    <ul class="favourites" data-testid="favourites">
+      {#each store.favourites as f (`${f.project}\n${f.command}`)}
+        <li class="favourite">
+          <button class="ghost item" title="Open {f.project}" onclick={() => store.select(f.project)}>
+            <span class="text"><span class="name">{f.command}</span><span class="muted sub">{f.project}</span></span>
+          </button>
+          {#if store.running(f.project, f.command)}
+            <button class="ghost act danger" aria-label="Stop {f.command} in {f.project}" onclick={() => store.stop(store.running(f.project, f.command)?.id ?? '')}><Icon name="stop" /></button>
+          {:else}
+            <button class="ghost act" aria-label="Run {f.command} in {f.project}" onclick={() => store.run(f.project, f.command)}><Icon name="play" /></button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
   {/if}
+  <h2>Projects</h2>
   <ul>
-    {#each shown as p (p.name)}
+    {#each projects as p (p.name)}
       <li>
         <button class={['ghost item', { current: isCurrent(p.name) }]} aria-current={isCurrent(p.name) ? 'page' : undefined} title={p.dir} onclick={() => store.select(p.name)}>
           <span class="dot {containersState(p)}" title={containersBadge(p)?.text ?? 'No containers'}></span>
@@ -39,8 +50,6 @@
           {#if runningIn(p.name)}<span class="count" title="Commands running">{runningIn(p.name)}</span>{/if}
         </button>
       </li>
-    {:else}
-      {#if projects.length}<li class="muted">No project matches.</li>{/if}
     {/each}
   </ul>
   <button onclick={onadd}><Icon name="plus" /> Add project</button>
@@ -51,7 +60,12 @@
   nav { display: flex; flex-direction: column; gap: 8px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--border); min-height: 0; }
   h2 { font-size: 13px; padding-left: 6px; }
   ul { list-style: none; margin: 0; padding: 0; flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-  li.muted { padding: 6px; }
+  .favourites { flex: none; max-height: 40%; }
+  .favourite { display: flex; align-items: center; }
+  .act { padding: 6px; color: var(--accent); }
+  .act.danger { color: var(--danger); }
+  .search { justify-content: flex-start; color: var(--muted); }
+  kbd { margin-left: auto; font: inherit; font-size: 11.5px; }
   .item { width: 100%; justify-content: flex-start; text-align: left; gap: 9px; padding: 6px 8px; }
   button.current { background: var(--accent-soft); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }

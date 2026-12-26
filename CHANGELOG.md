@@ -17,6 +17,15 @@ add a section before pushing a tag.
   folder, so they find the same tools as in a terminal. Quitting while commands
   run asks first, then stops them.
 - Projects can be added to and removed from the dashboard.
+- Dashboard favourites: starred commands come first in their project and run
+  from the sidebar, whichever project is open.
+- Dashboard search (⌘K or Ctrl+K) to open any project or run any command.
+- A failed run says in plain words what went wrong when the cause is a common
+  one (Docker stopped, port in use, missing program...), and "Copy output"
+  includes the command and the error.
+- "Open in terminal" runs a command that asks for input in your terminal.
+- The desktop app sends a system notification when a command ends while you are
+  in another app.
 - `make build`, `make install` and releases build the dashboard with Node. `go
   install` and `make build-cli` give a binary without its page.
 

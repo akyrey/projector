@@ -1,7 +1,7 @@
 import { get, send, SignedOutError } from './api';
 import { splitArgs } from './args';
 import { askToNotify, notifyFinished } from './notify';
-import type { AppInfo, Project, ProjectDetail, Run } from './types';
+import type { AppInfo, Favourite, Project, ProjectCommand, ProjectDetail, Run } from './types';
 
 // Polling intervals (ms).
 const PROJECTS_INTERVAL = 15_000;
@@ -20,6 +20,9 @@ class Store {
   info = $state.raw<AppInfo | null>(null);
   /** null until loaded */
   projects = $state.raw<Project[] | null>(null);
+  /** The commands of every project. */
+  commands = $state.raw<ProjectCommand[]>([]);
+  #favourites = $state.raw<Favourite[]>([]);
   view = $state<'project' | 'graph'>('project');
   selected = $state<string | null>(null);
   detail = $state.raw<ProjectDetail | null>(null);
@@ -29,6 +32,14 @@ class Store {
   toast = $state('');
 
   readonly project = $derived(this.projects?.find((p) => p.name === this.selected) ?? null);
+
+  /** Favourites that still exist, in the order they were added. */
+  readonly favourites = $derived(
+    this.#favourites.filter((f) => this.commands.some((c) => c.project === f.project && c.name === f.command)),
+  );
+
+  /** Counts the user's changes, so that a refresh begun before one cannot undo it. */
+  #favouritesChange = 0;
 
   /** Runs started here, to notify about; others belong to another window. */
   #mine = new Set<string>();
@@ -56,7 +67,15 @@ class Store {
   /** Reloads the projects and the open one. */
   async refresh(): Promise<void> {
     await this.#try(async () => {
-      this.projects = await get<Project[]>('/api/projects');
+      const change = this.#favouritesChange;
+      const [projects, commands, favourites] = await Promise.all([
+        get<Project[]>('/api/projects'),
+        get<ProjectCommand[]>('/api/commands'),
+        get<Favourite[]>('/api/favourites'),
+      ]);
+      this.projects = projects;
+      this.commands = commands;
+      if (change === this.#favouritesChange) this.#favourites = favourites;
       if (this.selected && !this.project) this.#close();
     });
     await this.#loadDetail();
@@ -86,12 +105,30 @@ class Store {
   }
 
   async run(project: string, command: string, args = ''): Promise<void> {
-    askToNotify();
+    if (!this.info?.desktop) askToNotify(); // the desktop app notifies by itself
     await this.#try(async () => {
       const run = await send<Run>('POST', '/api/runs', { project, command, args: splitArgs(args) });
       this.#mine.add(run.id);
       this.runs = [run, ...this.runs.filter((r) => r.id !== run.id)];
       this.activeRun = run.id;
+    });
+  }
+
+  /** Runs a command in the user's terminal, where it can ask for input. */
+  async openTerminal(project: string, command: string, args: string[]): Promise<void> {
+    await this.#try(() => send('POST', '/api/terminal', { project, command, args }));
+  }
+
+  isFavourite(project: string, command: string): boolean {
+    return this.#favourites.some((f) => f.project === project && f.command === command);
+  }
+
+  async toggleFavourite(project: string, command: string): Promise<void> {
+    const path = `/api/favourites/${encodeURIComponent(project)}/${encodeURIComponent(command)}`;
+    await this.#try(async () => {
+      this.#favouritesChange++;
+      await send(this.isFavourite(project, command) ? 'DELETE' : 'PUT', path);
+      this.#favourites = await get<Favourite[]>('/api/favourites');
     });
   }
 
@@ -109,7 +146,7 @@ class Store {
     const before = this.runs.find((r) => r.id === run.id);
     if (before?.status !== 'running') return;
     this.runs = this.runs.map((r) => (r.id === run.id ? run : r));
-    if (this.#mine.has(run.id)) notifyFinished(run, () => (this.activeRun = run.id));
+    if (this.#mine.has(run.id) && !this.info?.desktop) notifyFinished(run, () => (this.activeRun = run.id));
     void this.refresh(); // containers, git state or one-time steps may have changed
   }
 

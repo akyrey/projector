@@ -11,6 +11,10 @@
   let refreshing = $state(false);
   const project = $derived(store.project);
   const detail = $derived(store.detail);
+  // Favourites first, otherwise by name.
+  const commands = $derived(
+    detail?.commands.toSorted((a, b) => Number(store.isFavourite(detail.name, b.name)) - Number(store.isFavourite(detail.name, a.name))) ?? [],
+  );
 
   async function refresh() {
     refreshing = true;
@@ -37,7 +41,7 @@
     {#key detail.name}
       {#if detail.commands.length}
         <ul>
-          {#each detail.commands as command (command.name)}
+          {#each commands as command (command.name)}
             <CommandRow project={detail.name} {command} />
           {/each}
         </ul>

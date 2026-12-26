@@ -74,11 +74,16 @@ func WithMaxRuns(n int) Option { return func(m *Manager) { m.maxRuns = n } }
 // WithMaxRunning sets how many runs may be in progress at once.
 func WithMaxRunning(n int) Option { return func(m *Manager) { m.maxRunning = n } }
 
+// WithOnFinish sets a function called after each run ends, from the run's own
+// goroutine. Shutdown does not wait for it.
+func WithOnFinish(f func(Info)) Option { return func(m *Manager) { m.onFinish = f } }
+
 // Manager starts runs and keeps recent ones. It is safe for concurrent use.
 type Manager struct {
 	maxOutput  int
 	maxRuns    int
 	maxRunning int
+	onFinish   func(Info)
 
 	mu     sync.Mutex
 	closed bool
@@ -127,7 +132,10 @@ func (m *Manager) Start(spec Spec, fn Func) (*Run, error) {
 		err := fn(ctx, r)
 		r.finish(err, ctx.Err() != nil)
 		m.evict()
-		close(r.done) // last, so waiters observe the final state and list
+		close(r.done) // after the rest, so waiters observe the final state and list
+		if m.onFinish != nil {
+			m.onFinish(r.Info())
+		}
 	}()
 	return r, nil
 }

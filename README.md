@@ -503,6 +503,14 @@ takes extra arguments. They are split like a shell would (quotes and backslashes
 work) and each one reaches the command as a single literal argument, so `;`,
 `$(...)` and the like are never interpreted.
 
+Starred commands come first in their project and appear under **Favourites** in
+the sidebar, where they run whichever project is open. They are kept with
+projector's machine-local state. **Search** (⌘K or Ctrl+K) opens any project and
+runs any command.
+
+When a run fails, the dashboard explains common causes in plain words, and "Copy
+output" includes the command and the error, ready to send to a colleague.
+
 **Dependencies** draws the cross-project graph declared with
 `depends_on: [^project:command]`, filtered by command (`start` by default):
 each project sits above what it depends on, its border shows whether its
@@ -513,7 +521,8 @@ it.
 Runs stream their output live and can be stopped, so long-running commands
 work too: `logs` to read container logs, or a dev server. Stopping a run sends
 SIGTERM to its whole process tree, then SIGKILL after 5 seconds. Runs have no
-stdin, so interactive commands (`shell`, `mysql`) belong in the terminal. Up to
+stdin, so interactive commands (`shell`, `mysql`) belong in a terminal: "Open in
+terminal" under Details starts them there. Up to
 16 runs can be in progress at once. Recent runs and the last 2 MB of their
 output are kept in memory until the server exits, which stops every run still
 going. When a run you started finishes while the tab is in the background, the
@@ -549,7 +558,8 @@ It opens no port. Apps started from Finder have a minimal environment, so
 commands get the one of your login shell (`$SHELL -ilc`), started in the
 project's folder: they find the same tools as in a terminal, with the versions
 that mise or asdf choose for that project. Quitting while commands are running
-asks first, then stops them. The app logs to `~/Library/Logs/projector.log`.
+asks first, then stops them. A notification tells you when a command ends while
+you are in another app (macOS asks for permission the first time). The app logs to `~/Library/Logs/projector.log`.
 
 ### Listing resolved commands
 
@@ -664,6 +674,7 @@ projector/
 │   │   ├── page.go             # the page and its assets
 │   │   └── listen.go           # loopback-only listener, per-start token
 │   ├── desktop/                # native window (Wails, -tags desktop), prefs, log
+│   ├── terminal/               # open a command in the user's terminal
 │   ├── shellenv/               # environment of the user's login shell
 │   ├── runner/
 │   │   ├── runner.go           # Run, RunConcurrent, RunWithDeps, RunConcurrentWithDeps, follow-ups

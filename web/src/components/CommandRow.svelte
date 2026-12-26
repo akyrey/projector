@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { splitArgs } from '../lib/args';
   import { dependencyLabel } from '../lib/status';
   import { store } from '../lib/store.svelte';
   import type { Command } from '../lib/types';
@@ -9,11 +10,27 @@
   let args = $state('');
   const running = $derived(store.running(project, command.name));
   const pending = $derived(command.once.filter((o) => o.pending).length);
+  const favourite = $derived(store.isFavourite(project, command.name));
   const run = () => store.run(project, command.name, args);
+
+  function openTerminal() {
+    try {
+      void store.openTerminal(project, command.name, splitArgs(args));
+    } catch (err) {
+      store.fail(err); // an unclosed quote
+    }
+  }
 </script>
 
 <li data-testid="command-{command.name}">
   <div class="row">
+    <button
+      class={['ghost star', { on: favourite }]}
+      aria-pressed={favourite}
+      aria-label="Favourite {command.name}"
+      title={favourite ? 'Remove from favourites' : 'Add to favourites'}
+      onclick={() => store.toggleFavourite(project, command.name)}><Icon name="star" filled={favourite} /></button
+    >
     <div class="text">
       <h3>
         {command.name}
@@ -54,6 +71,9 @@
         <input class="mono" bind:value={args} placeholder="--filter 'Foo bar'" autocomplete="off" spellcheck="false" />
       </label>
       {#if args.trim()}<button>Run with these</button>{/if}
+      {#if store.info?.canOpenTerminal}
+        <button type="button" onclick={openTerminal} title="For commands that ask questions"><Icon name="terminal" /> Open in terminal</button>
+      {/if}
     </form>
   </details>
 </li>
@@ -64,7 +84,9 @@
   .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   h3 { font-size: 14px; }
   .steps { font-weight: 400; font-size: 11.5px; color: var(--warn); margin-left: 4px; }
-  details { margin-top: 4px; }
+  .star { padding: 5px; margin-left: -6px; color: var(--muted); }
+  .star.on { color: var(--warn); }
+  details { margin: 4px 0 0 26px; }
   summary { cursor: pointer; font-size: 12px; width: fit-content; }
   dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; margin: 8px 0; }
   dt { color: var(--muted); }

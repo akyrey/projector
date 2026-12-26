@@ -2,7 +2,14 @@
   import { followRun } from '../lib/api';
   import { store } from '../lib/store.svelte';
 
-  let { runId, text = $bindable() }: { runId: string; text?: () => string } = $props();
+  interface Props {
+    runId: string;
+    /** Returns the output shown so far. */
+    text?: () => string;
+    /** Called once the output is complete. */
+    onend?: () => void;
+  }
+  let { runId, text = $bindable(), onend }: Props = $props();
 
   /** Oldest text is dropped beyond this many characters, to stay responsive. */
   const MAX_SHOWN = 2_000_000;
@@ -41,7 +48,7 @@
     atEnd = true;
     replace('');
     const controller = new AbortController();
-    followRun(id, { reset: replace, append: show, end: (run) => store.finished(run) }, controller.signal).catch((err) => {
+    followRun(id, { reset: replace, append: show, end: (run) => { store.finished(run); onend?.(); } }, controller.signal).catch((err) => {
       if (!controller.signal.aborted) store.fail(err);
     });
     return () => controller.abort();

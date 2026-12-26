@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/akyrey/projector/internal/terminal"
 	"github.com/akyrey/projector/internal/web"
 	ui "github.com/akyrey/projector/web"
 )
@@ -57,7 +58,11 @@ Examples:
 				return err
 			}
 
-			dashboard := web.New(d.app, token, web.WithUI(ui.UI()), web.WithAppInfo(web.AppInfo{Version: version}))
+			opts := []web.Option{web.WithUI(ui.UI()), web.WithAppInfo(web.AppInfo{Version: version})}
+			if terminal.Available() {
+				opts = append(opts, web.WithTerminal(terminal.Run))
+			}
+			dashboard := web.New(d.app, token, opts...)
 			srv := &http.Server{Handler: dashboard, ReadHeaderTimeout: readHeaderTimeout}
 
 			url := fmt.Sprintf("http://%s/#token=%s", ln.Addr(), token)

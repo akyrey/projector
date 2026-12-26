@@ -47,7 +47,7 @@ export async function get<T>(path: string): Promise<T> {
 }
 
 /** Sends a request whose answer, if any, is JSON. */
-export async function send<T = void>(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export async function send<T = void>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const res = await request(method, path, body);
   return (res.status === 204 ? undefined : await res.json()) as T;
 }

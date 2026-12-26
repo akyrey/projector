@@ -1,6 +1,7 @@
 <script lang="ts">
   import { RUN_TEXT, RUN_TONE, runLabel } from '../lib/status';
   import { store } from '../lib/store.svelte';
+  import { explain, report } from '../lib/explain';
   import Badges from './Badges.svelte';
   import Icon from './Icon.svelte';
   import OutputPane from './OutputPane.svelte';
@@ -10,10 +11,16 @@
   let outputText = $state.raw<() => string>();
   let copied = $state(false);
   const active = $derived(store.runs.find((r) => r.id === store.activeRun));
+  // The output of the run it belongs to, once complete: the reason for a
+  // failure is usually in there.
+  let ended = $state.raw({ id: '', output: '' });
+  const failure = $derived(
+    active?.status === 'failed' ? explain(active.error ?? '', ended.id === active.id ? ended.output : '') : null,
+  );
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(outputText?.() ?? '');
+      await navigator.clipboard.writeText(active ? report(active, outputText?.() ?? '') : '');
       copied = true;
       setTimeout(() => (copied = false), COPIED_TIME);
     } catch {
@@ -48,8 +55,19 @@
         <button class="danger" onclick={() => store.stop(active.id)}><Icon name="stop" /> Stop</button>
       {/if}
     </header>
-    {#if active.status === 'failed' && active.error}<div class="err-box" role="alert">{active.error}</div>{/if}
-    <OutputPane runId={active.id} bind:text={outputText} />
+    {#if failure}
+      <div class="err-box failure" role="alert">
+        <strong>{active.command} {failure.title}</strong>
+        <p>{failure.advice}</p>
+        {#if failure.needsTerminal && store.info?.canOpenTerminal}
+          <button onclick={() => store.openTerminal(active.project, active.command, active.args)}><Icon name="terminal" /> Open in terminal</button>
+        {/if}
+        {#if active.error}
+          <details><summary>Technical details</summary><code>{active.error}</code></details>
+        {/if}
+      </div>
+    {/if}
+    <OutputPane runId={active.id} bind:text={outputText} onend={() => (ended = { id: active.id, output: outputText?.() ?? '' })} />
   {/if}
 </section>
 
@@ -62,5 +80,8 @@
   .label { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
   time { font-size: 11.5px; }
   header { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
+  .failure { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .failure summary { cursor: pointer; }
+  .failure code { white-space: pre-wrap; }
   header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 </style>

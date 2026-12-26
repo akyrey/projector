@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/akyrey/projector/internal/app"
+	"github.com/akyrey/projector/internal/config"
 	"github.com/akyrey/projector/internal/runs"
 )
 
@@ -33,23 +34,8 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if req.Project == "" || req.Command == "" {
-		writeError(w, http.StatusBadRequest, "project and command are required")
-		return
-	}
-
 	// Validate up front so typos fail the request instead of starting a run.
-	proj, ok := s.lookupProject(w, req.Project)
-	if !ok {
-		return
-	}
-	merged, err := s.app.Loader().LoadForProject(proj.Path)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load config: %v", err))
-		return
-	}
-	if _, ok := merged.Commands[req.Command]; !ok {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("command %q not found for project %q", req.Command, req.Project))
+	if _, ok := s.lookupCommand(w, req.Project, req.Command); !ok {
 		return
 	}
 
@@ -73,6 +59,29 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, run.Info())
+}
+
+// lookupCommand resolves a command of a registered project, writing an error
+// when there is none. It returns the project.
+func (s *Server) lookupCommand(w http.ResponseWriter, projectName, command string) (config.Project, bool) {
+	if projectName == "" || command == "" {
+		writeError(w, http.StatusBadRequest, "project and command are required")
+		return config.Project{}, false
+	}
+	proj, ok := s.lookupProject(w, projectName)
+	if !ok {
+		return config.Project{}, false
+	}
+	merged, err := s.app.Loader().LoadForProject(proj.Path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load config: %v", err))
+		return config.Project{}, false
+	}
+	if _, ok := merged.Commands[command]; !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("command %q not found for project %q", command, projectName))
+		return config.Project{}, false
+	}
+	return proj, true
 }
 
 func (s *Server) stopRun(w http.ResponseWriter, r *http.Request) {

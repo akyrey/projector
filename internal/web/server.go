@@ -39,6 +39,11 @@ func WithMaxRunning(n int) Option {
 	return func(s *Server) { s.runOpts = append(s.runOpts, runs.WithMaxRunning(n)) }
 }
 
+// WithOnRunFinished sets a function called after each run ends.
+func WithOnRunFinished(f func(runs.Info)) Option {
+	return func(s *Server) { s.runOpts = append(s.runOpts, runs.WithOnFinish(f)) }
+}
+
 // WithHead adds html to the page's <head>. The content security policy still
 // applies: scripts must come from this server.
 func WithHead(html string) Option {
@@ -56,6 +61,7 @@ type Server struct {
 	ui             fs.FS // nil in builds without the frontend
 	info           AppInfo
 	pickFolder     FolderPicker
+	runInTerminal  TerminalRunner
 	handler        http.Handler
 
 	closeOnce sync.Once
@@ -90,9 +96,15 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/projects/{name}", s.removeProject)
 	mux.HandleFunc("GET /api/projects/{name}/info", s.projectInfo)
 	mux.HandleFunc("GET /api/graph", s.graph)
+	mux.HandleFunc("GET /api/commands", s.listCommands)
+
+	mux.HandleFunc("GET /api/favourites", s.listFavourites)
+	mux.HandleFunc("PUT /api/favourites/{project}/{command}", s.setFavourite)
+	mux.HandleFunc("DELETE /api/favourites/{project}/{command}", s.setFavourite)
 
 	mux.HandleFunc("GET /api/runs", s.listRuns)
 	mux.HandleFunc("POST /api/runs", s.startRun)
+	mux.HandleFunc("POST /api/terminal", s.openTerminal)
 	mux.HandleFunc("POST /api/runs/{id}/stop", s.stopRun)
 	mux.HandleFunc("GET /api/runs/{id}/stream", s.streamRun)
 	return mux

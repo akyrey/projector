@@ -6,6 +6,7 @@ export interface AppInfo {
   warning?: string;
   os: string;
   canPickFolder: boolean;
+  canOpenTerminal: boolean;
 }
 
 export interface Git {
@@ -49,6 +50,19 @@ export interface ProjectDetail {
   dir: string;
   commands: Command[];
   hasInfo: boolean;
+}
+
+/** A command of any project, for searching. */
+export interface ProjectCommand {
+  project: string;
+  name: string;
+  description?: string;
+  aliases: string[];
+}
+
+export interface Favourite {
+  project: string;
+  command: string;
 }
 
 export type RunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';

@@ -35,10 +35,15 @@ type appInfoJSON struct {
 	AppInfo
 	OS            string `json:"os"`
 	CanPickFolder bool   `json:"canPickFolder"`
+	// CanOpenTerminal is true when POST /api/terminal works.
+	CanOpenTerminal bool `json:"canOpenTerminal"`
 }
 
 func (s *Server) appInfo(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, appInfoJSON{AppInfo: s.info, OS: runtime.GOOS, CanPickFolder: s.pickFolder != nil})
+	writeJSON(w, http.StatusOK, appInfoJSON{
+		AppInfo: s.info, OS: runtime.GOOS,
+		CanPickFolder: s.pickFolder != nil, CanOpenTerminal: s.runInTerminal != nil,
+	})
 }
 
 type addProjectRequest struct {

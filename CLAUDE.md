@@ -38,11 +38,12 @@ internal/
   config/                   # types, file I/O, hierarchical loader + merge
   project/                  # project registry (reads/writes global config)
   runner/                   # command execution + depends_on resolution
-  state/                    # machine-local state (applied once steps)
+  state/                    # machine-local state (applied once steps, favourites)
   status/                   # git / docker / once-step status for `projector status`
   runs/                     # background runs for the dashboard: output buffer + subscribers
   web/                      # dashboard server: JSON API, SSE, auth
   desktop/                  # the dashboard in a native window (Wails, -tags desktop)
+  terminal/                 # opens a command in the user's terminal ("Open in terminal")
   shellenv/                 # environment of the user's login shell
   editor/                   # $EDITOR integration
   fsutil/                   # atomic file writes (config and state files)
@@ -80,8 +81,8 @@ application code (not intended to be imported by external packages).
 - **`internal/status`** gathers git and docker state; pending once-step counts
   come in through an injected `PendingFunc`, so it imports neither config nor state.
 - Dependencies flow inward: `cli → app, web, desktop, config, project, runner, editor,
-  state, status`; `web → app, runs, status`; `desktop → app, web, config, state,
-  shellenv, fsutil`; `app → config, project,
+  state, status, terminal`; `web → app, config, project, runs, state, status`;
+  `desktop → app, web, config, runs, state, shellenv, terminal, fsutil`; `app → config, project,
   runner, state, status`; `config, state → fsutil`. Inner packages must not
   import `cli`, `desktop`, `web` or `app`.
 
@@ -403,7 +404,8 @@ Node. State lives in `lib/store.svelte.ts`, logic without DOM access in other
 `lib/` files with a vitest next to them. The CSP forbids inline styles and
 `data:` URLs: use `style:` directives and files. Effects that depend on a run's
 id must go through a `$derived` id (see `OutputPane.svelte`): run objects are
-replaced on every status change. Wording is for people who don't use a terminal
+replaced on every status change. Reasons for failures are recognised in
+`lib/explain.ts`: add common ones there, with a test. Wording is for people who don't use a terminal
 ("one-time step", not "once").
 
 ## Desktop app
@@ -415,7 +417,9 @@ to the page with `web.WithHead`: without it Wails never reports the page ready.
 `UseShellEnvironment` runs `$SHELL -ilc` to get the user's PATH, sets it for this
 process (git and docker lookups, `XDG_*`) before the config loader is created,
 and gives `app.WithEnviron` a lookup per project directory, so per-project tool
-versions apply. `mayQuit` guards both quitting and closing the window while
+versions apply. Notifications are sent from Go (`runFinished`, through
+`web.WithOnRunFinished`), so the page must not notify when `info.desktop`; a click
+on one reaches the page as a `projector:show-run` event. `mayQuit` guards both quitting and closing the window while
 commands run.
 
 ## Error handling

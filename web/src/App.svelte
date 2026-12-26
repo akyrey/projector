@@ -6,14 +6,33 @@
   import ProjectView from './components/ProjectView.svelte';
   import RemoveProjectDialog from './components/RemoveProjectDialog.svelte';
   import RunsPanel from './components/RunsPanel.svelte';
+  import SearchDialog from './components/SearchDialog.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import { store } from './lib/store.svelte';
 
   let adding = $state(false);
   let removing = $state('');
+  let searching = $state(false);
 
   onMount(() => store.start());
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    if (!store.signedOut && !document.querySelector('dialog[open]')) searching = true;
+  }
+
+  // The desktop app sends this when its notification about a run is clicked.
+  function onshowrun(e: Event) {
+    store.activeRun = (e as CustomEvent<string>).detail;
+  }
+  onMount(() => {
+    window.addEventListener('projector:show-run', onshowrun);
+    return () => window.removeEventListener('projector:show-run', onshowrun);
+  });
 </script>
+
+<svelte:window {onkeydown} />
 
 {#if store.signedOut}
   <main class="message">
@@ -22,7 +41,7 @@
   </main>
 {:else}
   <div class="layout">
-    <Sidebar onadd={() => (adding = true)} />
+    <Sidebar onadd={() => (adding = true)} onsearch={() => (searching = true)} />
     <main>
       {#if store.info?.warning}<div class="warn-box">{store.info.warning}</div>{/if}
       {#if store.view === 'graph'}
@@ -41,6 +60,7 @@
   </div>
 {/if}
 
+{#if searching}<SearchDialog onclose={() => (searching = false)} />{/if}
 {#if adding}<AddProjectDialog onclose={() => (adding = false)} />{/if}
 {#if removing}<RemoveProjectDialog name={removing} onclose={() => (removing = '')} />{/if}
 <div class="toast" role="alert">{#if store.toast}<p>{store.toast}</p>{/if}</div>

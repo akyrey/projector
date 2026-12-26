@@ -13,6 +13,7 @@ import (
 	"github.com/akyrey/projector/internal/config"
 	"github.com/akyrey/projector/internal/project"
 	"github.com/akyrey/projector/internal/runner"
+	"github.com/akyrey/projector/internal/state"
 	"github.com/akyrey/projector/internal/status"
 )
 
@@ -24,6 +25,9 @@ type App struct {
 
 	// state holds applied once steps; created on first use.
 	state lazyStore
+
+	// favourites opens the marked commands on first use.
+	favourites func() (*state.Favourites, error)
 
 	// infoSlots bounds info commands running at once.
 	infoSlots chan struct{}
@@ -46,14 +50,23 @@ func WithEnviron(environ Environ) Option { return func(a *App) { a.environ = env
 // New creates an App backed by loader.
 func New(loader *config.Loader, opts ...Option) *App {
 	a := &App{
-		loader:    loader,
-		registry:  project.NewRegistry(loader),
-		infoSlots: make(chan struct{}, maxInfoConcurrency),
+		loader:     loader,
+		registry:   project.NewRegistry(loader),
+		favourites: sync.OnceValues(openFavourites),
+		infoSlots:  make(chan struct{}, maxInfoConcurrency),
 	}
 	for _, opt := range opts {
 		opt(a)
 	}
 	return a
+}
+
+func openFavourites() (*state.Favourites, error) {
+	dir, err := state.DefaultDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve state dir: %w", err)
+	}
+	return state.NewFavourites(dir), nil
 }
 
 // BackgroundRunner returns a runner for commands without a terminal: they get
@@ -77,6 +90,24 @@ func (a *App) BackgroundRunner(ctx context.Context, out io.Writer) *runner.Runne
 		}))
 	}
 	return runner.New(nil, out, out, opts...)
+}
+
+// Favourites returns the commands the user marked.
+func (a *App) Favourites() ([]state.Favourite, error) {
+	f, err := a.favourites()
+	if err != nil {
+		return nil, err
+	}
+	return f.List()
+}
+
+// SetFavourite marks a command, or removes its mark.
+func (a *App) SetFavourite(fav state.Favourite, on bool) error {
+	f, err := a.favourites()
+	if err != nil {
+		return err
+	}
+	return f.Set(fav, on)
 }
 
 // Loader returns the config loader.

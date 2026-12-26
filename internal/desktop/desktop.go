@@ -17,9 +17,11 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/akyrey/projector/internal/app"
 	"github.com/akyrey/projector/internal/config"
+	"github.com/akyrey/projector/internal/terminal"
 	"github.com/akyrey/projector/internal/web"
 	ui "github.com/akyrey/projector/web"
 )
@@ -69,6 +71,9 @@ type shell struct {
 	quitConfirmed atomic.Bool
 	// asking is true while that question is on screen.
 	asking atomic.Bool
+
+	// notifier is nil when the system offers no notifications.
+	notifier *notifications.NotificationService
 
 	mu     sync.Mutex
 	window *application.WebviewWindow
@@ -153,8 +158,15 @@ func (s *shell) start() {
 	if envErr != nil {
 		info.Warning = "Your terminal's settings could not be read, so commands may not find tools such as docker. (" + envErr.Error() + ")"
 	}
-	s.dashboard.Store(web.New(app.New(loader, app.WithEnviron(environ)), token,
-		web.WithUI(ui.UI()), web.WithHead(wailsRuntimeTag), web.WithAppInfo(info), web.WithFolderPicker(s.pickFolder)))
+	opts := []web.Option{
+		web.WithUI(ui.UI()), web.WithHead(wailsRuntimeTag), web.WithAppInfo(info),
+		web.WithFolderPicker(s.pickFolder), web.WithOnRunFinished(s.runFinished),
+	}
+	if terminal.Available() {
+		opts = append(opts, web.WithTerminal(terminal.Run))
+	}
+	s.startNotifications()
+	s.dashboard.Store(web.New(app.New(loader, app.WithEnviron(environ)), token, opts...))
 
 	var prefs Prefs
 	if s.prefsPath, err = PrefsPath(); err == nil {
@@ -259,6 +271,7 @@ func (s *shell) shutdown() {
 		if dashboard == nil {
 			return
 		}
+		s.stopNotifications()
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		if err := dashboard.Shutdown(ctx); err != nil && !errors.Is(err, context.Canceled) {

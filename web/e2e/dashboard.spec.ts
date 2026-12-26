@@ -64,7 +64,7 @@ test('explains a failure', async ({ page, server }) => {
   server.folder('api', API);
   await page.goto(await server.start(['api']));
   await page.getByRole('button', { name: 'Run broken' }).click();
-  await expect(page.getByLabel('Activity').getByRole('alert')).toContainText('exit status 3');
+  await expect(page.getByLabel('Activity').getByRole('alert')).toContainText('broken failed (code 3)');
   await expect(page.getByTestId('output')).toContainText('about to fail');
 });
 
@@ -116,4 +116,57 @@ test('asks for the link when the token is missing or old', async ({ page, server
   await expect(page.getByRole('heading', { name: 'Not signed in' })).toBeVisible();
   await page.goto(`${link.split('#')[0]}?again#token=abc123`);
   await expect(page.getByRole('heading', { name: 'Not signed in' })).toBeVisible();
+});
+
+test('explains a missing program and copies a report', async ({ page, context, server }) => {
+  server.folder('api', 'commands:\n  build:\n    cmd: no-such-program --now\n');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(await server.start(['api']));
+  await page.getByRole('button', { name: 'Run build' }).click();
+  await expect(page.getByLabel('Activity').getByRole('alert')).toContainText('"no-such-program" is not installed');
+  await page.getByRole('button', { name: 'Copy output' }).click();
+  await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^Command: api build\nResult: failed: /);
+});
+
+test('keeps favourites, which run from any project', async ({ page, server }) => {
+  server.folder('api', API);
+  server.folder('lib', LIB);
+  await page.goto(await server.start(['api', 'lib']));
+  await page.getByRole('button', { name: 'Favourite greet' }).click();
+  await expect(page.getByRole('main').getByRole('listitem').first()).toContainText('greet');
+
+  await page.getByRole('navigation').getByRole('button', { name: 'lib' }).click();
+  await page.reload();
+  const favourites = page.getByTestId('favourites');
+  await favourites.getByRole('button', { name: 'Run greet in api' }).click();
+  await expect(page.getByTestId('output')).toHaveText('hello\n');
+
+  await favourites.getByRole('button', { name: 'greet api' }).click();
+  await page.getByRole('button', { name: 'Favourite greet' }).click();
+  await expect(favourites).toBeHidden();
+});
+
+test('finds and runs a command from the keyboard', async ({ page, server }) => {
+  server.folder('api', API);
+  server.folder('lib', LIB);
+  await page.goto(await server.start(['api', 'lib']));
+  await expect(page.getByTestId('command-greet')).toBeVisible();
+
+  await page.keyboard.press('ControlOrMeta+k');
+  const input = page.getByRole('combobox', { name: 'Search projects' });
+  await expect(input).toBeFocused();
+  await input.fill('start');
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await input.press('ArrowDown');
+  await input.press('Enter');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'lib', level: 1 })).toBeVisible();
+  await expect(page.getByTestId('output')).toHaveText('lib started\n');
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await input.fill('zzz');
+  await expect(page.getByText('Nothing matches.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
 });

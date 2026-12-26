@@ -3,7 +3,6 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PORT } from '../playwright.config';
 
 export interface Server {
   /** Holds the projects' folders. */
@@ -28,7 +27,7 @@ export const test = base.extend<{ server: Server }>({
       mkdirSync(join(dir, 'config', 'projector'), { recursive: true });
       const lines = projects.map((name) => `  ${name}:\n    path: ${join(dir, 'code', name)}\n`);
       writeFileSync(join(dir, 'config', 'projector', 'config.yaml'), projects.length ? `projects:\n${lines.join('')}` : '');
-      child = spawn('../bin/projector', ['serve', '--addr', `127.0.0.1:${PORT}`], {
+      child = spawn('../bin/projector', ['serve', '--addr', '127.0.0.1:0'], {
         env: { ...process.env, XDG_CONFIG_HOME: join(dir, 'config'), XDG_STATE_HOME: join(dir, 'state') },
       });
       return new Promise<string>((resolve, reject) => {
