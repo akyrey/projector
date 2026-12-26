@@ -29,3 +29,11 @@ func isolate(cmd *exec.Cmd) {
 	}
 	cmd.WaitDelay = grace
 }
+
+// terminate makes cancelling cmd send it SIGTERM, so it can clean up, and
+// SIGKILL if it is still running after killGrace. Only the process itself is
+// signalled: it shares projector's process group (see WithProcessGroup).
+func terminate(cmd *exec.Cmd) {
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = killGrace
+}

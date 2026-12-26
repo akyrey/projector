@@ -4,17 +4,16 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/sync/errgroup"
 
 	"github.com/akyrey/projector/internal/config"
 )
@@ -23,6 +22,10 @@ import (
 type Target struct {
 	// Name is the display label for this target (project name, or directory).
 	Name string
+
+	// CommandName is the key of Command in the command map given to
+	// RunWithDeps. Empty means Name.
+	CommandName string
 
 	// Dir is the working directory in which to run the command.
 	Dir string
@@ -56,7 +59,7 @@ type FollowUp struct {
 	OnSuccess func() error
 }
 
-// killGrace is how long a cancelled (isolated) command gets to exit after
+// killGrace is how long a cancelled command gets to exit after
 // SIGTERM before SIGKILL, and how long Wait waits for output pipes held by its
 // children. A variable so tests can shorten it.
 var killGrace = 5 * time.Second
@@ -69,6 +72,9 @@ type Runner struct {
 
 	// processGroup runs each command in its own process group (see WithProcessGroup).
 	processGroup bool
+
+	// interrupt, once closed, stops new steps from starting (see WithInterrupt).
+	interrupt <-chan struct{}
 }
 
 // Option configures a Runner.
@@ -103,13 +109,15 @@ func (r *Runner) newCommand(ctx context.Context, dir, shellCmd string, env []str
 	cmd.Env = env
 	if r.processGroup {
 		isolate(cmd)
+	} else {
+		terminate(cmd)
 	}
 	return cmd
 }
 
 // NewDefault creates a Runner connected to os.Stdin, os.Stdout, and os.Stderr.
-func NewDefault() *Runner {
-	return New(os.Stdin, os.Stdout, os.Stderr)
+func NewDefault(opts ...Option) *Runner {
+	return New(os.Stdin, os.Stdout, os.Stderr, opts...)
 }
 
 // Run executes a single target, streaming its output directly to the runner's
@@ -120,14 +128,18 @@ func (r *Runner) Run(ctx context.Context, t Target) error {
 	return r.runTarget(ctx, t, r.stdin, r.stdout, r.stderr)
 }
 
-// RunWithDeps resolves the depends_on chain for t using t.Name as the root key,
-// runs each dependency in topological order (sequentially), and then runs t itself.
+// RunWithDeps resolves the depends_on chain for t using t.CommandName (or
+// t.Name) as the root key, runs each dependency in topological order (sequentially), and then runs t itself.
 //
 // commands is the full merged command map for t's context; it is used to
 // resolve dependency definitions.  If any dependency fails, execution stops
 // and the error is returned without running subsequent commands.
 func (r *Runner) RunWithDeps(ctx context.Context, t Target, commands map[string]config.Command) error {
-	order, err := ResolveDependencyOrder([]string{t.Name}, commands)
+	root := t.CommandName
+	if root == "" {
+		root = t.Name
+	}
+	order, err := ResolveDependencyOrder([]string{root}, commands)
 	if err != nil {
 		return fmt.Errorf("resolve dependency order: %w", err)
 	}
@@ -148,12 +160,17 @@ func (r *Runner) RunWithDeps(ctx context.Context, t Target, commands map[string]
 
 		// Extra args and follow-ups only apply to the root command (last in
 		// topo order), not deps.
-		if i == len(order)-1 {
+		isRoot := i == len(order)-1
+		if isRoot {
+			step.Name = t.Name
 			step.ExtraArgs = t.ExtraArgs
 			step.FollowUps = t.FollowUps
 		}
 
 		if err := r.runTarget(ctx, step, r.stdin, r.stdout, r.stderr); err != nil {
+			if isRoot {
+				return err
+			}
 			return fmt.Errorf("dependency %q failed: %w", name, err)
 		}
 	}
@@ -171,78 +188,70 @@ type DepTarget struct {
 // RunConcurrentWithDeps executes all DepTargets concurrently. Within each
 // project the depends_on chain is resolved and run sequentially before the
 // main command, mirroring RunWithDeps but across multiple projects at once.
+// Failures are handled like in RunConcurrent.
 func (r *Runner) RunConcurrentWithDeps(ctx context.Context, targets []DepTarget) error {
-	if len(targets) == 0 {
-		return nil
-	}
-
 	if len(targets) == 1 {
 		return r.RunWithDeps(ctx, targets[0].Target, targets[0].Commands)
 	}
 
-	var mu sync.Mutex
-
-	sorted := make([]DepTarget, len(targets))
-	copy(sorted, targets)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Target.Name < sorted[j].Target.Name
-	})
-
-	g, gctx := errgroup.WithContext(ctx)
-
-	for i, dt := range sorted {
-		i, dt := i, dt
-		pw := newPrefixWriter(r.stdout, &mu, dt.Target.Name, colorFor(i))
-		// Build a sub-runner that writes to the prefix writer so dep output
-		// is also prefixed with the project name.
-		sub := &Runner{stdout: pw, stderr: pw, processGroup: r.processGroup}
-		g.Go(func() error {
-			err := sub.RunWithDeps(gctx, dt.Target, dt.Commands)
-			return finishPrefixed(dt.Target.Name, pw, err)
-		})
+	jobs := make([]prefixedJob, len(targets))
+	for i, dt := range targets {
+		jobs[i] = prefixedJob{name: dt.Target.Name, run: func(sub *Runner) error {
+			return sub.RunWithDeps(ctx, dt.Target, dt.Commands)
+		}}
 	}
-
-	return g.Wait()
+	return r.runPrefixed(jobs)
 }
 
 // RunConcurrent executes all targets concurrently, prefixing each line of output
 // with the target's name. All targets are started at the same time and the function
 // blocks until all have finished (or the context is cancelled).
 //
-// If any target fails, the shared context is cancelled, which stops the other
-// targets; the first error is returned once all have exited.
+// A failing target does not stop the others; the returned error reports every
+// failure.
 func (r *Runner) RunConcurrent(ctx context.Context, targets []Target) error {
-	if len(targets) == 0 {
-		return nil
-	}
-
 	if len(targets) == 1 {
 		// For a single target, skip prefixes for cleaner output.
 		return r.Run(ctx, targets[0])
 	}
 
-	// Build a shared mutex to serialise writes across all prefix writers.
-	var mu sync.Mutex
+	jobs := make([]prefixedJob, len(targets))
+	for i, t := range targets {
+		jobs[i] = prefixedJob{name: t.Name, run: func(sub *Runner) error { return sub.Run(ctx, t) }}
+	}
+	return r.runPrefixed(jobs)
+}
 
-	// Sort targets by name for deterministic color assignment.
-	sorted := make([]Target, len(targets))
-	copy(sorted, targets)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Name < sorted[j].Name
+// prefixedJob is one target's work; run gets a Runner whose output is prefixed
+// with name and which has no stdin.
+type prefixedJob struct {
+	name string
+	run  func(sub *Runner) error
+}
+
+// runPrefixed runs the jobs concurrently, waits for all of them and joins
+// their errors in name order.
+func (r *Runner) runPrefixed(jobs []prefixedJob) error {
+	// Sort by name for deterministic colors and error order.
+	sorted := slices.SortedFunc(slices.Values(jobs), func(a, b prefixedJob) int {
+		return strings.Compare(a.name, b.name)
 	})
 
-	g, gctx := errgroup.WithContext(ctx)
-
-	for i, t := range sorted {
-		i, t := i, t // capture loop variables
-		pw := newPrefixWriter(r.stdout, &mu, t.Name, colorFor(i))
-		g.Go(func() error {
-			err := r.runTarget(gctx, t, nil, pw, pw)
-			return finishPrefixed(t.Name, pw, err)
-		})
+	var mu sync.Mutex // serialises writes across all prefix writers
+	var wg sync.WaitGroup
+	errs := make([]error, len(sorted))
+	for i, job := range sorted {
+		pw := newPrefixWriter(r.stdout, &mu, job.name, colorFor(i))
+		sub := &Runner{stdout: pw, stderr: pw, processGroup: r.processGroup, interrupt: r.interrupt}
+		wg.Go(func() { errs[i] = finishPrefixed(job.name, pw, job.run(sub)) })
 	}
+	wg.Wait()
 
-	return g.Wait()
+	failed := slices.DeleteFunc(errs, func(err error) bool { return err == nil })
+	if len(failed) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d of %d projects failed:\n%w", len(failed), len(jobs), errors.Join(failed...))
 }
 
 // finishPrefixed flushes a target's last unterminated output line and labels
@@ -285,6 +294,10 @@ func (r *Runner) runFollowUps(ctx context.Context, t Target, inR io.Reader, outW
 		if t.DryRun || f.OnSuccess == nil {
 			continue
 		}
+		if r.interrupted() {
+			// The step may have stopped early and still exited 0.
+			return fmt.Errorf("%s: %w", f.Name, ErrInterrupted)
+		}
 		if err := f.OnSuccess(); err != nil {
 			return fmt.Errorf("%s: %w", f.Name, err)
 		}
@@ -296,6 +309,10 @@ func (r *Runner) runFollowUps(ctx context.Context, t Target, inR io.Reader, outW
 // ignoring t.FollowUps.
 func (r *Runner) runCommand(ctx context.Context, t Target, inR io.Reader, outW, errW io.Writer) error {
 	shell, flag := shellAndFlag()
+
+	if r.interrupted() {
+		return ErrInterrupted
+	}
 
 	// Resolve the list of shell command strings.
 	// ExtraArgs are appended only to the last command in the list.
@@ -348,6 +365,9 @@ func (r *Runner) runCommand(ctx context.Context, t Target, inR io.Reader, outW, 
 
 	// Check preconditions before running the command.
 	for _, pre := range t.Command.Preconditions {
+		if r.interrupted() {
+			return ErrInterrupted
+		}
 		preCmd := r.newCommand(ctx, t.Dir, pre, baseEnv)
 		preCmd.Stdin = inR
 		// Precondition output goes to stderr so it doesn't pollute stdout.
@@ -360,6 +380,9 @@ func (r *Runner) runCommand(ctx context.Context, t Target, inR io.Reader, outW, 
 	// Execute each command in order, aborting on first failure.
 	// ExtraArgs are appended only to the last command.
 	for i, shellCmd := range cmds {
+		if r.interrupted() {
+			return ErrInterrupted
+		}
 		if i == len(cmds)-1 && len(t.ExtraArgs) > 0 {
 			shellCmd = shellCmd + " " + strings.Join(t.ExtraArgs, " ")
 		}

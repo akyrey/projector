@@ -9,3 +9,9 @@ import "os/exec"
 func isolate(cmd *exec.Cmd) {
 	cmd.WaitDelay = killGrace
 }
+
+// terminate bounds the wait like isolate; Windows has no SIGTERM, so
+// cancelling kills the command.
+func terminate(cmd *exec.Cmd) {
+	cmd.WaitDelay = killGrace
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/akyrey/projector/internal/app"
+	"github.com/akyrey/projector/internal/runner"
 )
 
 func newRunCmd(d *deps) *cobra.Command {
@@ -122,7 +123,9 @@ func runCommand(d *deps, cmdName string, projectNames []string, extraArgs []stri
 		}
 		req.Dir = pwd
 	}
-	return d.app.Run(rootContext(), d.runner, req)
+	ctx, interrupt, stop := runSignals()
+	defer stop()
+	return d.app.Run(ctx, runner.NewDefault(runner.WithInterrupt(interrupt)), req)
 }
 
 // matchProjects returns the names of all registered projects that match at

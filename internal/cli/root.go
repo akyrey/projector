@@ -10,7 +10,6 @@ import (
 	"github.com/akyrey/projector/internal/app"
 	"github.com/akyrey/projector/internal/config"
 	"github.com/akyrey/projector/internal/project"
-	"github.com/akyrey/projector/internal/runner"
 )
 
 // globalFlags holds flag values shared across commands.
@@ -29,7 +28,6 @@ type globalFlags struct {
 type deps struct {
 	loader   *config.Loader
 	registry *project.Registry
-	runner   *runner.Runner
 	flags    *globalFlags
 
 	// app runs commands and answers project queries; shared with `serve`.
@@ -64,7 +62,6 @@ func newRootCmdWithLoader(version string, loader *config.Loader) *cobra.Command 
 	d := &deps{
 		loader:   loader,
 		registry: a.Registry(),
-		runner:   runner.NewDefault(),
 		flags:    flags,
 		app:      a,
 	}

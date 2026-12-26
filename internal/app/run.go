@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/akyrey/projector/internal/config"
@@ -24,7 +25,8 @@ type RunRequest struct {
 	// empty the command runs in Dir.
 	Projects []string
 
-	// Dir is the directory used when Projects is empty.
+	// Dir is the directory used when Projects is empty: the command is
+	// resolved from it and runs in its project root.
 	Dir string
 
 	// ExtraArgs are appended verbatim to the resolved shell command string.
@@ -43,131 +45,176 @@ func (a *App) Run(ctx context.Context, r *runner.Runner, req RunRequest) error {
 	return a.runInProjects(ctx, r, req)
 }
 
-// runInDir resolves and runs req.Command in req.Dir.
+// runInDir resolves req.Command from req.Dir and runs it in the project root
+// (see runDir).
 func (a *App) runInDir(ctx context.Context, r *runner.Runner, req RunRequest) error {
+	dir, err := a.runDir(req.Dir)
+	if err != nil {
+		return err
+	}
 	merged, err := a.loader.Load(req.Dir)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-
-	cmd, ok := merged.Commands[req.Command]
-	if !ok {
+	if _, ok := merged.Commands[req.Command]; !ok {
 		return fmt.Errorf("command %q not found in current context", req.Command)
 	}
-
-	crossDeps, localDeps, err := partitionDeps(cmd.DependsOn)
-	if err != nil {
-		return err
-	}
-	if err := a.runCrossProjectDeps(ctx, r, crossDeps, req.DryRun, newCrossDepWalk()); err != nil {
-		return err
-	}
-
-	// Strip cross-project entries from the command before passing to the runner.
-	localCmd := cmd
-	localCmd.DependsOn = localDeps
-
-	followUps, err := a.onceFollowUps(req.Dir, req.Command, cmd)
+	p, err := newPlan(req.Command, dir, req.Command, merged.Commands)
 	if err != nil {
 		return err
 	}
 
-	t := runner.Target{
-		Name:      req.Command,
-		Dir:       req.Dir,
-		Command:   localCmd,
-		ExtraArgs: req.ExtraArgs,
-		DryRun:    req.DryRun,
-		FollowUps: followUps,
+	walk := &crossDepWalk{dryRun: req.DryRun}
+	if err := a.runCrossProjectDeps(ctx, r, p.crossDeps, walk); err != nil {
+		return err
 	}
-	if len(localDeps) > 0 {
-		return r.RunWithDeps(ctx, t, patchCommandMap(merged.Commands, req.Command, localCmd))
-	}
-	return r.Run(ctx, t)
+	return a.runPlan(ctx, r, p, req.ExtraArgs, req.DryRun)
 }
 
 // runInProjects resolves req.Command in each project and runs them
-// concurrently, after all of their cross-project deps (deduplicated).
+// concurrently, after all of their cross-project deps (deduplicated). A named
+// project that is also such a dep runs once, as a dep.
 func (a *App) runInProjects(ctx context.Context, r *runner.Runner, req RunRequest) error {
-	depTargets := make([]runner.DepTarget, 0, len(req.Projects))
-	allCrossDeps := make(map[string]crossDep) // key: "proj:cmd"
-	hasLocalDeps := false
-
+	plans := make(map[string]*plan, len(req.Projects)) // by key, so repeated names run once
+	var crossDeps []crossDep
 	for _, name := range req.Projects {
-		proj, err := a.registry.Get(name)
+		p, err := a.projectPlan(name, req.Command)
 		if err != nil {
-			if errors.Is(err, project.ErrNotFound) {
-				return fmt.Errorf("project %q is not registered; use 'projector project add' to register it", name)
-			}
-			return fmt.Errorf("get project %q: %w", name, err)
+			return err
 		}
-
-		// Each project resolves its own command from its own directory hierarchy.
-		merged, err := a.loader.LoadForProject(proj.Path)
-		if err != nil {
-			return fmt.Errorf("load config for project %q: %w", name, err)
-		}
-		cmd, ok := merged.Commands[req.Command]
-		if !ok {
-			return fmt.Errorf("command %q not found for project %q", req.Command, name)
-		}
-
-		crossDeps, localDeps, err := partitionDeps(cmd.DependsOn)
-		if err != nil {
-			return fmt.Errorf("project %q: %w", name, err)
-		}
-		for _, cd := range crossDeps {
-			allCrossDeps[cd.projName+":"+cd.cmdName] = cd
-		}
-		hasLocalDeps = hasLocalDeps || len(localDeps) > 0
-
-		localCmd := cmd
-		localCmd.DependsOn = localDeps
-
-		followUps, err := a.onceFollowUps(proj.Path, req.Command, cmd)
-		if err != nil {
-			return fmt.Errorf("project %q: %w", name, err)
-		}
-
-		depTargets = append(depTargets, runner.DepTarget{
-			Target: runner.Target{
-				Name:      name,
-				Dir:       proj.Path,
-				Command:   localCmd,
-				ExtraArgs: req.ExtraArgs,
-				DryRun:    req.DryRun,
-				FollowUps: followUps,
-			},
-			Commands: patchCommandMap(merged.Commands, req.Command, localCmd),
-		})
+		p.label = name
+		plans[p.key(name)] = p
+		crossDeps = append(crossDeps, p.crossDeps...)
 	}
+	slices.SortFunc(crossDeps, func(x, y crossDep) int { return strings.Compare(x.String(), y.String()) })
 
-	if err := a.runCrossProjectDeps(ctx, r, sortedCrossDeps(allCrossDeps), req.DryRun, newCrossDepWalk()); err != nil {
+	walk := &crossDepWalk{dryRun: req.DryRun, named: plans, extraArgs: req.ExtraArgs}
+	if err := a.runCrossProjectDeps(ctx, r, crossDeps, walk); err != nil {
 		return err
 	}
 
-	if hasLocalDeps {
-		return r.RunConcurrentWithDeps(ctx, depTargets)
+	targets := make([]runner.DepTarget, 0, len(plans))
+	for key, p := range plans {
+		if walk.done[key] {
+			continue
+		}
+		t, err := a.target(p, req.ExtraArgs, req.DryRun)
+		if err != nil {
+			return fmt.Errorf("project %q: %w", p.label, err)
+		}
+		targets = append(targets, runner.DepTarget{Target: t, Commands: p.commands})
 	}
-	targets := make([]runner.Target, len(depTargets))
-	for i, dt := range depTargets {
-		targets[i] = dt.Target
-	}
-	return r.RunConcurrent(ctx, targets)
+	return r.RunConcurrentWithDeps(ctx, targets)
 }
 
-// sortedCrossDeps returns the deps ordered by "proj:cmd" for deterministic runs.
-func sortedCrossDeps(byKey map[string]crossDep) []crossDep {
-	keys := make([]string, 0, len(byKey))
-	for k := range byKey {
-		keys = append(keys, k)
+// plan is a command resolved in one directory, ready to run.
+type plan struct {
+	label string // shown in output and errors
+	dir   string
+	name  string // command name, or alias, as requested
+
+	// commands is the command map of dir. The commands name depends on have
+	// their cross-project deps removed: those are in crossDeps.
+	commands  map[string]config.Command
+	crossDeps []crossDep
+}
+
+// newPlan plans commands[name], which must exist, in dir. The cross-project
+// deps of its local deps are collected too, dependencies' before dependents'.
+func newPlan(label, dir, name string, commands map[string]config.Command) (*plan, error) {
+	p := &plan{label: label, dir: dir, name: name, commands: maps.Clone(commands)}
+
+	visited := make(map[string]bool)
+	var visit func(name string) error
+	visit = func(name string) error {
+		cmd, ok := commands[name]
+		if !ok || visited[name] {
+			return nil // the runner reports unknown deps and cycles
+		}
+		visited[name] = true
+		cross, local, err := partitionDeps(cmd.DependsOn)
+		if err != nil {
+			return err
+		}
+		for _, dep := range local {
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		cmd.DependsOn = local
+		p.commands[name] = cmd
+		p.crossDeps = append(p.crossDeps, cross...)
+		return nil
 	}
-	sort.Strings(keys)
-	ordered := make([]crossDep, len(keys))
-	for i, k := range keys {
-		ordered[i] = byKey[k]
+	if err := visit(name); err != nil {
+		return nil, err
 	}
-	return ordered
+	return p, nil
+}
+
+// projectPlan plans a command in a registered project, resolved from the
+// project's own directory hierarchy.
+func (a *App) projectPlan(projName, cmdName string) (*plan, error) {
+	proj, err := a.registry.Get(projName)
+	if err != nil {
+		if errors.Is(err, project.ErrNotFound) {
+			return nil, fmt.Errorf("project %q is not registered; use 'projector project add' to register it", projName)
+		}
+		return nil, fmt.Errorf("get project %q: %w", projName, err)
+	}
+	merged, err := a.loader.LoadForProject(proj.Path)
+	if err != nil {
+		return nil, fmt.Errorf("load config for project %q: %w", projName, err)
+	}
+	if _, ok := merged.Commands[cmdName]; !ok {
+		return nil, fmt.Errorf("command %q not found for project %q", cmdName, projName)
+	}
+	p, err := newPlan(projName+"/"+cmdName, proj.Path, cmdName, merged.Commands)
+	if err != nil {
+		return nil, fmt.Errorf("project %q: %w", projName, err)
+	}
+	return p, nil
+}
+
+// key identifies the plan's command within an invocation. Aliases share the
+// key of their command.
+func (p *plan) key(projName string) string {
+	name := p.name
+	if canonical := p.commands[name].AliasOf; canonical != "" {
+		name = canonical
+	}
+	return projName + "\x00" + name
+}
+
+// target turns p into a runner target. Call it right before running: it reads
+// which once steps are pending.
+func (a *App) target(p *plan, extraArgs []string, dryRun bool) (runner.Target, error) {
+	cmd := p.commands[p.name]
+	followUps, err := a.onceFollowUps(p.dir, p.name, cmd)
+	if err != nil {
+		return runner.Target{}, err
+	}
+	return runner.Target{
+		Name:        p.label,
+		CommandName: p.name,
+		Dir:         p.dir,
+		Command:     cmd,
+		ExtraArgs:   extraArgs,
+		DryRun:      dryRun,
+		FollowUps:   followUps,
+	}, nil
+}
+
+// runPlan runs p's local deps, command and once steps.
+func (a *App) runPlan(ctx context.Context, r *runner.Runner, p *plan, extraArgs []string, dryRun bool) error {
+	t, err := a.target(p, extraArgs, dryRun)
+	if err != nil {
+		return err
+	}
+	if len(t.Command.DependsOn) == 0 {
+		return r.Run(ctx, t)
+	}
+	return r.RunWithDeps(ctx, t, p.commands)
 }
 
 // crossDep represents a cross-project dependency parsed from a ^proj:cmd entry.
@@ -175,6 +222,8 @@ type crossDep struct {
 	projName string
 	cmdName  string
 }
+
+func (cd crossDep) String() string { return cd.projName + ":" + cd.cmdName }
 
 // partitionDeps separates a DependsOn list into cross-project deps (^proj:cmd)
 // and local deps (all others). Returns an error for malformed ^-entries.
@@ -195,105 +244,52 @@ func partitionDeps(dependsOn []string) (cross []crossDep, local []string, err er
 	return cross, local, nil
 }
 
-// crossDepWalk tracks cross-project deps during one invocation, keyed by
-// "proj\x00cmd". inProgress holds the current recursion path (for cycle
-// detection); done holds every dep that already ran, so a dep reachable through
-// several paths (a diamond) runs only once.
+// crossDepWalk tracks cross-project deps during one invocation, by plan.key.
 type crossDepWalk struct {
-	inProgress map[string]struct{}
-	done       map[string]struct{}
-}
+	dryRun bool
 
-func newCrossDepWalk() *crossDepWalk {
-	return &crossDepWalk{
-		inProgress: make(map[string]struct{}),
-		done:       make(map[string]struct{}),
-	}
+	// named holds the projects the user named; as deps they still get
+	// extraArgs, since they do not run a second time.
+	named     map[string]*plan
+	extraArgs []string
+
+	inProgress map[string]bool // the current recursion path, to detect cycles
+	done       map[string]bool // deps that already ran: a diamond runs once
 }
 
 // runCrossProjectDeps resolves and runs each cross-project dep sequentially.
 // Each dep is run in its registered project's directory, after its own
 // cross-project deps.
-func (a *App) runCrossProjectDeps(ctx context.Context, r *runner.Runner, deps []crossDep, dryRun bool, walk *crossDepWalk) error {
+func (a *App) runCrossProjectDeps(ctx context.Context, r *runner.Runner, deps []crossDep, walk *crossDepWalk) error {
+	if walk.done == nil {
+		walk.inProgress, walk.done = make(map[string]bool), make(map[string]bool)
+	}
 	for _, cd := range deps {
-		key := cd.projName + "\x00" + cd.cmdName
-		if _, ran := walk.done[key]; ran {
+		p, err := a.projectPlan(cd.projName, cd.cmdName)
+		if err != nil {
+			return fmt.Errorf("cross-project dep: %w", err)
+		}
+		key := p.key(cd.projName)
+		if walk.done[key] {
 			continue
 		}
-		if _, active := walk.inProgress[key]; active {
-			return fmt.Errorf("%w: %s:%s", ErrCrossProjectCycle, cd.projName, cd.cmdName)
+		if walk.inProgress[key] {
+			return fmt.Errorf("%w: %s", ErrCrossProjectCycle, cd)
 		}
-		walk.inProgress[key] = struct{}{}
 
-		if err := a.runCrossProjectDep(ctx, r, cd, dryRun, walk); err != nil {
+		walk.inProgress[key] = true
+		if err := a.runCrossProjectDeps(ctx, r, p.crossDeps, walk); err != nil {
 			return err
 		}
-
-		delete(walk.inProgress, key)
-		walk.done[key] = struct{}{}
-	}
-	return nil
-}
-
-// runCrossProjectDep runs one cross-project dep after its own cross-project deps.
-func (a *App) runCrossProjectDep(ctx context.Context, r *runner.Runner, cd crossDep, dryRun bool, walk *crossDepWalk) error {
-	proj, err := a.registry.Get(cd.projName)
-	if err != nil {
-		if errors.Is(err, project.ErrNotFound) {
-			return fmt.Errorf("cross-project dep: project %q is not registered", cd.projName)
+		var extraArgs []string
+		if walk.named[key] != nil {
+			extraArgs = walk.extraArgs
 		}
-		return fmt.Errorf("cross-project dep: get project %q: %w", cd.projName, err)
-	}
-
-	merged, err := a.loader.LoadForProject(proj.Path)
-	if err != nil {
-		return fmt.Errorf("cross-project dep: load config for project %q: %w", cd.projName, err)
-	}
-	cmd, ok := merged.Commands[cd.cmdName]
-	if !ok {
-		return fmt.Errorf("cross-project dep: command %q not found in project %q", cd.cmdName, cd.projName)
-	}
-
-	subCross, localDeps, err := partitionDeps(cmd.DependsOn)
-	if err != nil {
-		return fmt.Errorf("cross-project dep %q/%q: %w", cd.projName, cd.cmdName, err)
-	}
-	if err := a.runCrossProjectDeps(ctx, r, subCross, dryRun, walk); err != nil {
-		return err
-	}
-
-	localCmd := cmd
-	localCmd.DependsOn = localDeps
-
-	followUps, err := a.onceFollowUps(proj.Path, cd.cmdName, cmd)
-	if err != nil {
-		return fmt.Errorf("cross-project dep %q/%q: %w", cd.projName, cd.cmdName, err)
-	}
-
-	t := runner.Target{
-		Name:      fmt.Sprintf("%s/%s", cd.projName, cd.cmdName),
-		Dir:       proj.Path,
-		Command:   localCmd,
-		DryRun:    dryRun,
-		FollowUps: followUps,
-	}
-	if len(localDeps) > 0 {
-		err = r.RunWithDeps(ctx, t, patchCommandMap(merged.Commands, cd.cmdName, localCmd))
-	} else {
-		err = r.Run(ctx, t)
-	}
-	if err != nil {
-		return fmt.Errorf("cross-project dep %q/%q: %w", cd.projName, cd.cmdName, err)
+		if err := a.runPlan(ctx, r, p, extraArgs, walk.dryRun); err != nil {
+			return fmt.Errorf("cross-project dep %q/%q: %w", cd.projName, cd.cmdName, err)
+		}
+		delete(walk.inProgress, key)
+		walk.done[key] = true
 	}
 	return nil
-}
-
-// patchCommandMap returns a copy of commands with the entry for key replaced by patched.
-func patchCommandMap(commands map[string]config.Command, key string, patched config.Command) map[string]config.Command {
-	out := make(map[string]config.Command, len(commands))
-	for k, v := range commands {
-		out[k] = v
-	}
-	out[key] = patched
-	return out
 }
