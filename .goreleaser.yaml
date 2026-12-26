@@ -100,3 +100,4 @@ homebrew_casks:
       email: bot@goreleaser.com
     commit_msg_template: "Brew formula update for {{ .ProjectName }} version {{ .Tag }}"
     directory: Casks
+    skip_upload: auto # pre-releases (v1.2.3-rc1) must not reach brew users

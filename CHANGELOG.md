@@ -9,6 +9,11 @@ add a section before pushing a tag.
 
 ## [Unreleased]
 
+## [v0.2.0-rc1] - 2026-12-26
+
+Pre-release for testing the packages. Homebrew keeps serving the previous
+version: on a Mac, use the zip attached to this release.
+
 ### Added
 
 - **Desktop app** for macOS and Ubuntu 24.04+: the dashboard in its own window,
@@ -148,6 +153,7 @@ add a section before pushing a tag.
 - `services` to generate commands from a shared exec prefix.
 - CI workflows and goreleaser release builds.
 
+[v0.2.0-rc1]: https://github.com/akyrey/projector/compare/v0.1.0...v0.2.0-rc1
 [v0.1.0]: https://github.com/akyrey/projector/compare/v0.0.2...v0.1.0
 [v0.0.2]: https://github.com/akyrey/projector/compare/v0.0.1...v0.0.2
 [v0.0.1]: https://github.com/akyrey/projector/releases/tag/v0.0.1
