@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -152,6 +153,9 @@ func matchProjects(d *deps, patterns []string) ([]string, error) {
 		}
 	}
 
+	if len(matched) == 0 {
+		return nil, fmt.Errorf("no registered project matches --filter %s", strings.Join(patterns, ", "))
+	}
 	sort.Strings(matched)
 	return matched, nil
 }
