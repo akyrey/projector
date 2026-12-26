@@ -52,7 +52,10 @@ application code (not intended to be imported by external packages).
 - **`internal/app`** holds the use cases both front ends share: `App.Run`
   (cross-project deps, local deps, once steps), `Projects`, `PendingOnceCount`,
   `Info`. Each `Run` call takes the `*runner.Runner` to write to, so the CLI
-  uses the terminal and the dashboard a per-run buffer.
+  uses the terminal and the dashboard a per-run buffer. Without project names,
+  `runDir` picks the directory to run in (registered project, git repo or
+  nearest `.projector.yaml`; never home or above). Once-step state is still keyed
+  by `Loader.ProjectRoot`, which only looks at `.projector.yaml`.
 - **`internal/web`** is HTTP only: it validates input, calls `app`, and shapes
   JSON. Its frontend in `static/` is embedded, vanilla JS with no build step;
   render data with `textContent`, never `innerHTML`.
@@ -144,6 +147,11 @@ Merge semantics: later (closer) entries override earlier ones for the same key.
 Merging happens in `config.mergeInto` (`internal/config/loader.go`).
 
 Alias entries in the merged map carry `AliasOf` (the canonical name, `yaml:"-"`).
+`mergeCommands` only records `AliasOf`; `resolveAliases` copies the definitions
+after `expandServices`, so aliases follow redefinitions and service-generated
+cmds. It also sets each command's `Aliases` to the names that really resolve to
+it. Precedence must never depend on map order: closer file, then command over
+alias, then first by name (`servicesByPrecedence` does the same for services).
 
 `Exclude` names are applied after the same file's commands: they delete the
 command and its aliases from the merged map and are remembered in
@@ -169,7 +177,9 @@ services section below.
 
 `SaveFile` merges the new content into the existing YAML node tree
 (`internal/config/yamlmerge.go`), so comments, key order and scalar styles
-survive, then writes with `fsutil.WriteFileAtomic` (follows symlinks).
+survive, then writes with `fsutil.WriteFileAtomic` (follows symlinks) and the
+file's existing permissions. The merge is three-way: `base` is the old file as
+decoded into `Config`, which tells removed keys from unknown ones (kept).
 
 ## Config hierarchy
 
@@ -253,7 +263,8 @@ sort (Kahn's algorithm) over the transitive closure of a root command's
 - `ErrUnknownDependency` when a dep references a non-existent command
 
 `Runner.RunWithDeps` runs the returned order sequentially. A failing step
-aborts the chain. It uses `t.Name` (not `t.Command.Cmd`) as the root key.
+aborts the chain. Its root key is `t.CommandName`, or `t.Name` when empty; set
+`CommandName` whenever `Name` is a display label such as a project name.
 
 **Cross-project deps** — entries prefixed with `^` that reference a command in
 another registered project:
@@ -266,14 +277,16 @@ depends_on:
 
 Cross-project resolution lives entirely in `internal/app/run.go` (not in the
 runner) to keep the runner pure. `partitionDeps` splits the `DependsOn` slice
-into cross-project and local lists. `runCrossProjectDeps` loads each referenced
-project's config and executes the command before the local dep chain runs.
+into cross-project and local lists; `newPlan` does so for the command and its
+transitive local deps. `runCrossProjectDeps` loads each referenced project's
+config and executes the command before the local dep chain runs.
 
 Cross-project deps run **before** local deps. Transitive cross-project deps are
 resolved recursively by `runCrossProjectDeps` with a `crossDepWalk`: its
 `inProgress` set (the recursion path) detects cycles, and its `done` set makes
 each `proj:cmd` run at most once per invocation, including diamonds and deps
-shared by several named projects.
+shared by several named projects. A named project that already ran as a dep
+(with the extra args) is not run again. Keys use the canonical command name.
 
 Sentinel: `ErrCrossProjectCycle` (defined in `internal/app/run.go`, re-exported by `cli`) — returned
 when a cycle is detected across project boundaries.
@@ -294,8 +307,9 @@ runner.RunConcurrent(ctx, targets)
 runner.RunConcurrentWithDeps(ctx, depTargets)
 ```
 
-`RunConcurrent` and `RunConcurrentWithDeps` use `errgroup` for cancellation
-and a shared `sync.Mutex` to serialise writes to the prefix writer.
+`RunConcurrent` and `RunConcurrentWithDeps` share `runPrefixed`: every target
+runs to the end even if others fail, and all errors are joined. A shared
+`sync.Mutex` serialises writes to the prefix writer.
 
 For a single target, both concurrent variants delegate to the non-concurrent
 equivalents (no prefix, cleaner output).
@@ -305,6 +319,12 @@ command in its own process group: cancelling the context sends SIGTERM to the
 whole group, then SIGKILL after `killGrace`, and `WaitDelay` (`killGrace`)
 stops Wait from hanging on pipes held by grandchildren. The dashboard and info items use it; the CLI does not, since
 a command outside the terminal's foreground group cannot read from it.
+
+`runner.WithInterrupt(ch)` (CLI only) handles Ctrl+C: once `ch` is closed no new
+step starts (`ErrInterrupted`), but the running command is left alone, since the
+terminal already sent it SIGINT. Cancelling the context (SIGTERM to projector)
+sends the command SIGTERM, then SIGKILL after `killGrace`. `cli.runSignals`
+wires both.
 
 ### Follow-ups
 
@@ -408,7 +428,6 @@ Keep the dependency count low. Current direct deps:
 |---------|-----|
 | `github.com/spf13/cobra` | CLI |
 | `gopkg.in/yaml.v3` | Config parsing |
-| `golang.org/x/sync/errgroup` | Concurrent execution |
 | `github.com/fatih/color` | Colored output |
 
 Do not add a dependency when the standard library suffices.

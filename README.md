@@ -197,6 +197,11 @@ commands:
 
 Both `projector down` and `projector stop` run `docker compose down`.
 
+A closer config that redefines `down` keeps its inherited aliases, which then
+run the new definition; list an alias under `exclude` to drop it. When names
+clash, the closest file wins; within a file a command beats an alias, and an
+alias declared twice goes to the first command by name.
+
 ### Services
 
 `services` auto-generates commands from a shared execution prefix, eliminating
@@ -376,7 +381,16 @@ projector start my-api my-frontend my-worker    # shorthand
 projector run start --pwd /path/to/project
 ```
 
-When multiple projects are given, each one resolves its own version of the command from its own `.projector.yaml` hierarchy. Output lines are prefixed `[project-name]` and colored distinctly.
+Without project names, the command runs in the **project root**, also when you
+are in a subdirectory: the nearest directory, going up, that is a registered
+project, a git repository, or holds a `.projector.yaml`. The search stops below
+your home directory; if nothing matches, the command runs where you are.
+Relative paths in extra args are relative to the project root.
+
+Ctrl+C goes to the running command, which can clean up before it exits;
+projector waits for it and starts no further step.
+
+When multiple projects are given, each one resolves its own version of the command from its own `.projector.yaml` hierarchy. Output lines are prefixed `[project-name]` and colored distinctly. If one project fails the others still finish, and all failures are reported at the end.
 
 ### depends_on
 
@@ -416,7 +430,7 @@ commands:
 
 The syntax is `^<project-name>:<command-name>`. The project must be registered via `projector project add`.
 
-Cross-project deps run **before** the local dep chain and the main command. Each cross-project dep runs at most once per invocation, even when several projects share it or it is reachable through several transitive paths.
+Cross-project deps run **before** the local dep chain and the main command. Local deps can have cross-project deps too. Each cross-project dep runs at most once per invocation, even when it is also one of the projects you named, several projects share it, or it is reachable through several transitive paths.
 
 Transitive cross-project deps are supported: if `^lib:build` itself depends on `^shared:compile`, the chain resolves correctly (`shared:compile → lib:build → deploy`). Cycles across projects are detected and reported as an error.
 
@@ -433,7 +447,7 @@ Projects are stored in the global config (`~/.config/projector/config.yaml`).
 ### Managing configuration
 
 ```bash
-# Add or update a command
+# Add or update a command (updating keeps the fields not given as flags)
 projector config set start "sail up -d"
 projector config set start "sail up -d" --description "Start Laravel"
 projector config set start "sail up -d" --env SAIL_XDEBUG=1 --env APP_ENV=local
@@ -590,9 +604,10 @@ projector/
 │   │   ├── project.go          # `projector project add/remove/list`
 │   │   ├── config_cmd.go       # `projector config edit/set/remove/show`
 │   │   ├── completion.go       # `projector completion`
-│   │   └── context.go          # SIGINT/SIGTERM cancellation context
+│   │   └── context.go          # SIGINT/SIGTERM handling
 │   ├── app/                    # use cases shared by the CLI and the dashboard
 │   │   ├── run.go              # run a command: cross-project deps, local deps, once steps
+│   │   ├── rundir.go           # project root a command runs in
 │   │   ├── once.go             # once steps → runner follow-ups + state recording
 │   │   ├── info.go             # run a project's info items
 │   │   └── graph.go            # cross-project dependency graph
@@ -621,7 +636,8 @@ projector/
 │   │   └── testdata/graph_test.js  # node tests for graph.js
 │   ├── runner/
 │   │   ├── runner.go           # Run, RunConcurrent, RunWithDeps, RunConcurrentWithDeps, follow-ups
-│   │   ├── processgroup_*.go   # WithProcessGroup: cancel the whole process tree
+│   │   ├── processgroup_*.go   # cancellation: SIGTERM then SIGKILL, optionally the whole process tree
+│   │   ├── interrupt.go        # WithInterrupt: stop starting steps after Ctrl+C
 │   │   ├── deps.go             # topological sort + cycle detection for depends_on
 │   │   └── output.go           # thread-safe prefixed + colored output writer
 │   └── editor/
@@ -638,7 +654,6 @@ projector/
 |---------|---------|
 | `github.com/spf13/cobra` | CLI framework |
 | `gopkg.in/yaml.v3` | YAML parsing and serialization |
-| `golang.org/x/sync/errgroup` | Concurrent execution with error propagation |
 | `github.com/fatih/color` | Colored terminal output |
 
 ## License

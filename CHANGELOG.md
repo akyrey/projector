@@ -15,9 +15,36 @@ add a section before pushing a tag.
   command they stand for instead of repeated as separate entries. `projector
   list <command>` shows one full definition and `projector list -v` all of
   them.
+- Commands run without project names run in the project root (the nearest
+  registered project, git repository or directory with a `.projector.yaml`)
+  instead of the current subdirectory. Relative paths in extra args are
+  relative to that root, and its `.env` is the one loaded.
+- When a command runs in several projects, a failing one no longer stops the
+  others; every failure is reported at the end.
+- An alias inherited from a farther config follows a closer redefinition of its
+  command. Use `exclude` to drop it.
+- `projector config set` on an existing command keeps the fields not given as
+  flags (`once`, `env`, `description`...).
 
 ### Fixed
 
+- Ctrl+C lets the running command clean up and exit instead of killing it;
+  projector waits for it and starts no further step. SIGTERM is passed on,
+  followed by SIGKILL after 5s.
+- `run --filter` with no matching project is an error; it used to run the
+  command in the current directory.
+- Commands with local `depends_on` work when run by project name or as a
+  cross-project dependency. They failed with "unknown dependency", or ran the
+  command named like the project.
+- A local dependency may have cross-project dependencies of its own.
+- A project named on the command line that is also a dependency of another one
+  runs once, and so do its once steps.
+- An alias of a service-generated command runs it instead of doing nothing.
+- An alias, command or service sharing a name with another no longer wins at
+  random: closer files win, then commands over aliases, then the first by name.
+- Saving a config file keeps keys projector does not know and the file's
+  permissions.
+- A malformed `.env` line is no longer printed in the error message.
 - Output of commands run in several projects at once no longer splits a line
   across several prefixed lines when it arrives in chunks, and no longer adds
   a line break after a partial line.
