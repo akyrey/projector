@@ -142,3 +142,38 @@ func TestConfigEditCreatesSkeletonWhenMissing(t *testing.T) {
 		t.Error("created config has no commands in skeleton")
 	}
 }
+
+func TestConfigSet_UpdatesOnlyWhatIsGiven(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, config.LocalConfigName)
+	const content = `commands:
+  start:
+    cmd: old
+    description: Start it
+    env: {A: "1"}
+    depends_on: [install]
+    aliases: [up]
+    preconditions: ["true"]
+    once: [{id: s1, cmd: echo s1}]
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(t.TempDir(), "global.yaml")
+
+	if err := execute(t, global, "config", "set", "start", "new", "--alias", "go", "--pwd", dir); err != nil {
+		t.Fatalf("config set: %v", err)
+	}
+
+	cfg, err := config.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg.Commands["start"]
+	if c.Cmd.String() != "new" || len(c.Aliases) != 1 || c.Aliases[0] != "go" {
+		t.Errorf("given fields not updated: %+v", c)
+	}
+	if c.Description != "Start it" || c.Env["A"] != "1" || len(c.DependsOn) != 1 || len(c.Preconditions) != 1 || len(c.Once) != 1 {
+		t.Errorf("other fields lost: %+v", c)
+	}
+}

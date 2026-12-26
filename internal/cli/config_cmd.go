@@ -87,6 +87,9 @@ func newConfigSetCmd(d *deps) *cobra.Command {
 		Short: "Add or update a command in the config",
 		Long: `Add or update a command definition in the local (or global) config.
 
+Updating a command replaces its shell command and the fields given as flags;
+its other fields (including once steps) are kept.
+
 Examples:
   projector config set start "docker compose up -d"
   projector config set start "sail up -d" --description "Start Laravel project"
@@ -103,16 +106,28 @@ Examples:
 				return fmt.Errorf("parse --env: %w", err)
 			}
 
-			definition := config.Command{
-				Cmd:           config.NewStringOrList(shellCmd),
-				Description:   description,
-				Env:           env,
-				DependsOn:     dependsOn,
-				Aliases:       aliases,
-				Preconditions: preconditions,
+			// Fields without a flag on the command line keep their value.
+			update := func(c config.Command) config.Command {
+				c.Cmd = config.NewStringOrList(shellCmd)
+				if cmd.Flags().Changed("description") {
+					c.Description = description
+				}
+				if cmd.Flags().Changed("env") {
+					c.Env = env
+				}
+				if cmd.Flags().Changed("depends-on") {
+					c.DependsOn = dependsOn
+				}
+				if cmd.Flags().Changed("alias") {
+					c.Aliases = aliases
+				}
+				if cmd.Flags().Changed("precondition") {
+					c.Preconditions = preconditions
+				}
+				return c
 			}
 
-			if err := setCommand(d, global, name, definition); err != nil {
+			if err := setCommand(d, global, name, update); err != nil {
 				return err
 			}
 
@@ -273,8 +288,9 @@ func loadTargetConfig(d *deps, global bool) (*config.Config, string, error) {
 	return cfg, path, nil
 }
 
-// setCommand writes a command definition into the appropriate config file.
-func setCommand(d *deps, global bool, name string, cmd config.Command) error {
+// setCommand applies update to a command (zero when new) in the appropriate
+// config file.
+func setCommand(d *deps, global bool, name string, update func(config.Command) config.Command) error {
 	cfg, path, err := loadTargetConfig(d, global)
 	if err != nil {
 		return err
@@ -283,7 +299,7 @@ func setCommand(d *deps, global bool, name string, cmd config.Command) error {
 	if cfg.Commands == nil {
 		cfg.Commands = make(map[string]config.Command)
 	}
-	cfg.Commands[name] = cmd
+	cfg.Commands[name] = update(cfg.Commands[name])
 
 	if err := config.SaveFile(path, cfg); err != nil {
 		return fmt.Errorf("save config: %w", err)

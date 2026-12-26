@@ -21,7 +21,7 @@ const (
 	// GlobalConfigName is the filename for the global config.
 	GlobalConfigName = "config.yaml"
 
-	// configFileMode is the permission of saved config files.
+	// configFileMode is the permission of new config files.
 	configFileMode = 0o644
 )
 
@@ -48,8 +48,9 @@ func LoadFile(path string) (*Config, error) {
 }
 
 // SaveFile writes cfg to path, creating parent directories as needed. An
-// existing file keeps its comments and key order (see marshalPreserving), is
-// replaced atomically, and stays a symlink if it is one.
+// existing file keeps its comments, key order and unknown keys (see
+// marshalPreserving) and its permissions, is replaced atomically, and stays a
+// symlink if it is one.
 func SaveFile(path string, cfg *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
@@ -60,7 +61,14 @@ func SaveFile(path string, cfg *Config) error {
 		return err
 	}
 
-	if err := fsutil.WriteFileAtomic(path, data, configFileMode); err != nil {
+	mode := os.FileMode(configFileMode)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat config %s: %w", path, err)
+	}
+
+	if err := fsutil.WriteFileAtomic(path, data, mode); err != nil {
 		return fmt.Errorf("write config %s: %w", path, err)
 	}
 
