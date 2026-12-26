@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/spf13/cobra"
 )
@@ -41,12 +40,15 @@ Examples:
 
 			entries := listEntries(merged.Commands)
 			if len(args) == 1 {
-				name := canonicalName(merged.Commands, args[0])
-				i := slices.IndexFunc(entries, func(e listEntry) bool { return e.name == name })
-				if i < 0 {
+				c, ok := merged.Commands[args[0]]
+				if !ok {
 					return fmt.Errorf("command %q not found in current context", args[0])
 				}
-				return renderDetails(cmd.OutOrStdout(), entries[i:i+1])
+				name := args[0]
+				if c.AliasOf != "" {
+					name = c.AliasOf
+				}
+				return renderDetails(cmd.OutOrStdout(), []listEntry{{name: name, cmd: merged.Commands[name]}})
 			}
 
 			if len(entries) == 0 {

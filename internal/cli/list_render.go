@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -31,43 +30,23 @@ var (
 	listDimColor  = color.New(color.Faint)
 )
 
-// listEntry is a command as listed: its name, its aliases and its definition.
+// listEntry is a command as listed: its name and its definition.
 type listEntry struct {
-	name    string
-	aliases []string
-	cmd     config.Command
+	name string
+	cmd  config.Command
 }
 
-// listEntries returns the commands sorted by name, with aliases folded into
-// the command they stand for.
+// listEntries returns the commands sorted by name, without the entries that
+// are aliases: those show next to the command they stand for.
 func listEntries(commands map[string]config.Command) []listEntry {
 	entries := make([]listEntry, 0, len(commands))
 	for name, cmd := range commands {
-		if canonicalName(commands, name) != name {
-			continue
+		if cmd.AliasOf == "" {
+			entries = append(entries, listEntry{name: name, cmd: cmd})
 		}
-		var aliases []string
-		for _, alias := range cmd.Aliases {
-			if alias != name && canonicalName(commands, alias) == name {
-				aliases = append(aliases, alias)
-			}
-		}
-		sort.Strings(aliases)
-		entries = append(entries, listEntry{name: name, aliases: slices.Compact(aliases), cmd: cmd})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
 	return entries
-}
-
-// canonicalName returns the command name stands for when it is an alias, or
-// name itself. An alias its command no longer declares (a closer config
-// redefined the command) runs a different definition, so it counts as its own.
-func canonicalName(commands map[string]config.Command, name string) string {
-	target := commands[name].AliasOf
-	if target != "" && slices.Contains(commands[target].Aliases, name) {
-		return target
-	}
-	return name
 }
 
 // renderList prints one line per command: name, aliases and a summary.
@@ -109,10 +88,10 @@ func (e listEntry) coloredLabel() string {
 }
 
 func (e listEntry) aliasSuffix() string {
-	if len(e.aliases) == 0 {
+	if len(e.cmd.Aliases) == 0 {
 		return ""
 	}
-	return " (" + strings.Join(e.aliases, ", ") + ")"
+	return " (" + strings.Join(e.cmd.Aliases, ", ") + ")"
 }
 
 // summary is the description, or what the command runs when it has none.

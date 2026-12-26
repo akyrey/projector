@@ -105,7 +105,8 @@ type Command struct {
 	DependsOn []string `yaml:"depends_on,omitempty"`
 
 	// Aliases lists alternative names that resolve to this command.
-	// Each alias is registered as a separate entry in the merged command map.
+	// Each alias is registered as a separate entry in the merged command map,
+	// where this field holds the names that really resolve to the command.
 	Aliases []string `yaml:"aliases,omitempty"`
 
 	// Preconditions is a list of shell expressions that must all exit 0 before
@@ -215,6 +216,11 @@ type MergedConfig struct {
 	// excluded holds command names removed by an Exclude entry and not defined
 	// again by a closer config; service expansion skips them.
 	excluded map[string]struct{}
+
+	// layer counts the merged files; serviceLayer holds the one each service
+	// comes from, so a closer service wins a command name shared by several.
+	layer        int
+	serviceLayer map[string]int
 }
 
 // NewMergedConfig creates an empty MergedConfig with initialized maps.
@@ -224,5 +230,7 @@ func NewMergedConfig() *MergedConfig {
 		Commands: make(map[string]Command),
 		Services: make(map[string]Service),
 		excluded: make(map[string]struct{}),
+
+		serviceLayer: make(map[string]int),
 	}
 }

@@ -147,9 +147,8 @@ func TestList_NoCommands(t *testing.T) {
 	}
 }
 
-// An alias whose canonical command no longer declares it (a closer file
-// redefined the command) runs something else, so it must not be folded.
-func TestList_KeepsAliasThatResolvesToAnotherDefinition(t *testing.T) {
+// A project that redefines an inherited command keeps the command's aliases.
+func TestList_InheritedAliasFollowsRedefinition(t *testing.T) {
 	parent := listDir(t, "commands: {down: {cmd: echo parent, aliases: [stop]}}")
 	child := filepath.Join(parent, "child")
 	if err := os.Mkdir(child, 0o755); err != nil {
@@ -164,9 +163,7 @@ func TestList_KeepsAliasThatResolvesToAnotherDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	for _, want := range []string{"  down  $ echo child\n", "  stop  $ echo parent\n"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q:\n%s", want, out)
-		}
+	if want := "  down (stop)  $ echo child\n"; !strings.Contains(out, want) {
+		t.Errorf("missing %q:\n%s", want, out)
 	}
 }

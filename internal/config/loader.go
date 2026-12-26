@@ -3,8 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // Loader resolves the merged config for a given working directory.
@@ -62,6 +64,7 @@ func (l *Loader) Load(pwd string) (*MergedConfig, error) {
 
 	// 4. Expand service definitions into commands now that all layers are merged.
 	expandServices(merged)
+	resolveAliases(merged)
 
 	if err := validateOnceSteps(merged.Commands); err != nil {
 		return nil, err
@@ -197,8 +200,7 @@ func dirChain(pwd string) ([]string, error) {
 
 // mergeInto applies src on top of dst.
 // Commands, projects, and services from src override those in dst with the same key.
-// For each command that declares aliases, each alias is also registered in dst
-// pointing to the same definition (with Aliases cleared to avoid confusion).
+// Aliases are registered in dst as entries of their own (see mergeCommands).
 // Names in src.Exclude are then removed from dst together with their aliases,
 // so within one file an exclusion wins over a definition of the same name.
 // Only an explicit command in a closer file defines an excluded name again;
@@ -212,25 +214,12 @@ func mergeInto(dst *MergedConfig, src *Config) {
 		dst.Projects[name] = proj
 	}
 
-	for name, cmd := range src.Commands {
-		dst.Commands[name] = cmd
-		delete(dst.excluded, name)
+	mergeCommands(dst, src.Commands)
 
-		// Register each alias as its own entry so `projector run <alias>` works.
-		for _, alias := range cmd.Aliases {
-			if alias == name {
-				continue // skip self-alias
-			}
-			aliasCmd := cmd
-			aliasCmd.Aliases = nil // aliases of aliases are not expanded
-			aliasCmd.AliasOf = name
-			dst.Commands[alias] = aliasCmd
-			delete(dst.excluded, alias)
-		}
-	}
-
+	dst.layer++
 	for name, svc := range src.Services {
 		dst.Services[name] = svc
+		dst.serviceLayer[name] = dst.layer
 	}
 
 	dst.Info = mergeInfo(dst.Info, src.Info)
@@ -242,6 +231,72 @@ func mergeInto(dst *MergedConfig, src *Config) {
 			if cmd.AliasOf == name {
 				delete(dst.Commands, alias)
 			}
+		}
+	}
+}
+
+// mergeCommands applies one file's commands and their aliases. A closer
+// definition of a name wins, whether it is a command or an alias. Within the
+// file, a command beats an alias of the same name, and an alias declared by
+// several commands goes to the first one by name.
+//
+// Alias entries only record AliasOf here; resolveAliases gives them their
+// definition once every layer is merged, so an inherited alias follows a
+// closer redefinition of its command.
+func mergeCommands(dst *MergedConfig, src map[string]Command) {
+	names := slices.Sorted(maps.Keys(src))
+	for _, name := range names {
+		dst.Commands[name] = src[name]
+		delete(dst.excluded, name)
+	}
+
+	taken := make(map[string]struct{})
+	for _, name := range names {
+		for _, alias := range src[name].Aliases {
+			if _, isCommand := src[alias]; isCommand {
+				continue // includes a command naming itself
+			}
+			if _, dup := taken[alias]; dup {
+				continue
+			}
+			taken[alias] = struct{}{}
+
+			// The alias may replace a farther command: its aliases now mean
+			// this command too.
+			for other, cmd := range dst.Commands {
+				if cmd.AliasOf == alias {
+					cmd.AliasOf = name
+					dst.Commands[other] = cmd
+				}
+			}
+			dst.Commands[alias] = Command{AliasOf: name}
+			delete(dst.excluded, alias)
+		}
+	}
+}
+
+// resolveAliases gives each alias entry the definition of its command, and
+// sets each command's Aliases to the names that really resolve to it. It must
+// run after expandServices, which may fill in the command's Cmd.
+func resolveAliases(merged *MergedConfig) {
+	aliases := make(map[string][]string)
+	for _, name := range slices.Sorted(maps.Keys(merged.Commands)) {
+		if target := merged.Commands[name].AliasOf; target != "" {
+			aliases[target] = append(aliases[target], name)
+		}
+	}
+	for name, cmd := range merged.Commands {
+		if cmd.AliasOf == "" {
+			cmd.Aliases = aliases[name]
+			merged.Commands[name] = cmd
+		}
+	}
+	for target, names := range aliases {
+		for _, alias := range names {
+			cmd := merged.Commands[target]
+			cmd.Aliases = nil // aliases of aliases are not expanded
+			cmd.AliasOf = target
+			merged.Commands[alias] = cmd
 		}
 	}
 }
@@ -262,9 +317,12 @@ func mergeInto(dst *MergedConfig, src *Config) {
 //     from the explicit entry are preserved. This lets callers add metadata to
 //     a service-generated command without repeating the exec prefix.
 //
-// Names removed by an Exclude entry (and not defined again closer) are skipped.
+// Names removed by an Exclude entry (and not defined again closer) are skipped,
+// and so are aliases. When several services generate the same name, the one
+// from the closest file wins, then the first by service name.
 func expandServices(merged *MergedConfig) {
-	for _, svc := range merged.Services {
+	for _, svcName := range servicesByPrecedence(merged) {
+		svc := merged.Services[svcName]
 		if svc.Exec == "" {
 			continue // nothing to expand
 		}
@@ -282,6 +340,8 @@ func expandServices(merged *MergedConfig) {
 			case !exists:
 				// No explicit command — insert the generated one.
 				merged.Commands[cmdName] = Command{Cmd: NewStringOrList(generatedCmd)}
+			case existing.AliasOf != "":
+				// An explicit alias — resolveAliases fills it in.
 			case existing.Cmd.IsEmpty():
 				// Explicit entry has no cmd — fill in the generated cmd, keep metadata.
 				existing.Cmd = NewStringOrList(generatedCmd)
@@ -291,6 +351,15 @@ func expandServices(merged *MergedConfig) {
 			}
 		}
 	}
+}
+
+// servicesByPrecedence returns the service names, closest file first, then by name.
+func servicesByPrecedence(merged *MergedConfig) []string {
+	names := slices.Sorted(maps.Keys(merged.Services))
+	slices.SortStableFunc(names, func(a, b string) int {
+		return merged.serviceLayer[b] - merged.serviceLayer[a]
+	})
+	return names
 }
 
 // CurrentDir returns os.Getwd(), for use when no explicit pwd is provided.
