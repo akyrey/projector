@@ -45,6 +45,8 @@ add a section before pushing a tag.
 - Saving a config file keeps keys projector does not know and the file's
   permissions.
 - A malformed `.env` line is no longer printed in the error message.
+- Quoted `.env` values may span several lines (private keys, JSON); they made
+  every command fail.
 - Output of commands run in several projects at once no longer splits a line
   across several prefixed lines when it arrives in chunks, and no longer adds
   a line break after a partial line.
