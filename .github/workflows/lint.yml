@@ -26,7 +26,7 @@ jobs:
           check-latest: true
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v9.2.0
+        uses: golangci/golangci-lint-action@v9.2.1
         with:
           # Pinned so new linter releases cannot break CI on unchanged code.
           # Bump deliberately after running that version locally.
