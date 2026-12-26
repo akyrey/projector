@@ -21,6 +21,7 @@ import (
 	"github.com/akyrey/projector/internal/app"
 	"github.com/akyrey/projector/internal/config"
 	"github.com/akyrey/projector/internal/web"
+	ui "github.com/akyrey/projector/web"
 )
 
 const (
@@ -148,7 +149,12 @@ func (s *shell) start() {
 		s.quitWith(err)
 		return
 	}
-	s.dashboard.Store(web.New(app.New(loader, app.WithEnviron(environ)), token, web.WithHead(wailsRuntimeTag)))
+	info := web.AppInfo{Version: s.version, Desktop: true}
+	if envErr != nil {
+		info.Warning = "Your terminal's settings could not be read, so commands may not find tools such as docker. (" + envErr.Error() + ")"
+	}
+	s.dashboard.Store(web.New(app.New(loader, app.WithEnviron(environ)), token,
+		web.WithUI(ui.UI()), web.WithHead(wailsRuntimeTag), web.WithAppInfo(info), web.WithFolderPicker(s.pickFolder)))
 
 	var prefs Prefs
 	if s.prefsPath, err = PrefsPath(); err == nil {
@@ -194,6 +200,20 @@ func (s *shell) confirmQuit(running int) {
 	cancel := dialog.AddButton("Cancel").OnClick(func() { s.asking.Store(false) })
 	dialog.SetDefaultButton(quit).SetCancelButton(cancel)
 	dialog.Show()
+}
+
+// pickFolder asks for a project folder with the native dialog.
+func (s *shell) pickFolder(context.Context) (string, error) {
+	dialog := s.app.Dialog.OpenFile().
+		SetTitle("Choose a project folder").
+		SetButtonText("Choose").
+		CanChooseDirectories(true).
+		CanChooseFiles(false).
+		CanCreateDirectories(true)
+	if w := s.app.Window.Current(); w != nil {
+		dialog = dialog.AttachToWindow(w)
+	}
+	return dialog.PromptForSingleSelection()
 }
 
 func (s *shell) showWindow() {

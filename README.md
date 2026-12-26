@@ -32,8 +32,11 @@ Each project's output is prefixed with its name and colored distinctly. All thre
 ```bash
 git clone https://github.com/akyrey/projector
 cd projector
-make install   # installs to $(go env GOPATH)/bin
+make install   # installs to $(go env GOPATH)/bin; needs Node for the dashboard
 ```
+
+`go install github.com/akyrey/projector/cmd/projector@latest` works without Node,
+but `projector serve` then has no page to show.
 
 ### Build locally
 
@@ -492,17 +495,20 @@ projector serve --open     # and opens it in the browser
 projector serve --addr 127.0.0.1:9000
 ```
 
-The dashboard shows every registered project with its git, container and
-once-step status (refreshed every 15 seconds), the commands it resolves (click
-one to run it), and its [info items](#info-items). Extra args are split like a
-shell would (quotes and backslashes work) and each one reaches the command as a
-single literal argument, so `;`, `$(...)` and the like are never interpreted.
+The dashboard lists every registered project, and projects can be added and
+removed there. Opening one shows its git, container and once-step status
+(refreshed every 15 seconds), its commands, each with a Run button, and its
+[info items](#info-items). **Details** under a command shows what it runs and
+takes extra arguments. They are split like a shell would (quotes and backslashes
+work) and each one reaches the command as a single literal argument, so `;`,
+`$(...)` and the like are never interpreted.
 
-The **Dependencies** tab draws the cross-project graph declared with
+**Dependencies** draws the cross-project graph declared with
 `depends_on: [^project:command]`, filtered by command (`start` by default):
 each project sits above what it depends on, its border shows whether its
 containers are running, and clicking it opens the project. Projects that are
-referenced but not registered are drawn dashed in red. `/#graph` links to it.
+referenced but not registered are drawn dashed in red. `/#view=graph` links to
+it.
 
 Runs stream their output live and can be stopped, so long-running commands
 work too: `logs` to read container logs, or a dev server. Stopping a run sends
@@ -527,6 +533,23 @@ The server is for your machine only:
   other sites cannot make authenticated requests (no CSRF).
 - Responses carry a strict Content-Security-Policy, and the page renders all
   data as text.
+
+### Desktop app
+
+The same dashboard in its own window, for people who would rather not use a
+terminal. It is built from source for now (macOS, needs Node and Xcode's command
+line tools):
+
+```bash
+make desktop                 # produces bin/Projector.app
+open bin/Projector.app
+```
+
+It opens no port. Apps started from Finder have a minimal environment, so
+commands get the one of your login shell (`$SHELL -ilc`), started in the
+project's folder: they find the same tools as in a terminal, with the versions
+that mise or asdf choose for that project. Quitting while commands are running
+asks first, then stops them. The app logs to `~/Library/Logs/projector.log`.
 
 ### Listing resolved commands
 
@@ -568,17 +591,22 @@ projector completion powershell | Out-String | Invoke-Expression
 
 ### Prerequisites
 
-- Go 1.21+
+- Go 1.26+
+- Node 22+ (for the dashboard's frontend)
 - [golangci-lint](https://golangci-lint.run/) (optional, for `make lint`)
 - [goreleaser](https://goreleaser.com/) (optional, for release builds)
 
 ### Common tasks
 
 ```bash
-make build        # build ./bin/projector
+make build        # build ./bin/projector with the dashboard (needs Node)
+make build-cli    # the same without the dashboard's page
+make desktop      # build bin/Projector.app (macOS)
 make install      # install to $GOPATH/bin
 make test         # run tests
-make test-js      # run the dashboard's frontend tests (needs node)
+make test-web     # run the frontend's unit tests
+make check-web    # type-check the frontend
+make e2e          # browser tests against `projector serve`
 make test-race    # run tests with the race detector
 make test-cover   # run tests and print coverage
 make vet          # run go vet
@@ -601,6 +629,7 @@ projector/
 │   │   ├── list_render.go      # list output: summary lines and command details
 │   │   ├── status.go           # `projector status`
 │   │   ├── serve.go            # `projector serve`
+│   │   ├── desktop.go          # `projector desktop`
 │   │   ├── project.go          # `projector project add/remove/list`
 │   │   ├── config_cmd.go       # `projector config edit/set/remove/show`
 │   │   ├── completion.go       # `projector completion`
@@ -609,6 +638,7 @@ projector/
 │   │   ├── run.go              # run a command: cross-project deps, local deps, once steps
 │   │   ├── rundir.go           # project root a command runs in
 │   │   ├── once.go             # once steps → runner follow-ups + state recording
+│   │   ├── projects.go         # validate and add projects
 │   │   ├── info.go             # run a project's info items
 │   │   └── graph.go            # cross-project dependency graph
 │   ├── config/
@@ -630,10 +660,11 @@ projector/
 │   │   ├── auth.go             # security headers, loopback Host, bearer token
 │   │   ├── projects.go         # project status, detail and info endpoints
 │   │   ├── runs.go             # start/stop runs, SSE output stream
-│   │   ├── listen.go           # loopback-only listener, per-start token
-│   │   ├── static/             # embedded frontend (vanilla JS, no build step)
-│   │   │   └── graph.js        # dependency graph layout (pure, unit tested)
-│   │   └── testdata/graph_test.js  # node tests for graph.js
+│   │   ├── manage.go           # add/remove projects, folder picker, app info
+│   │   ├── page.go             # the page and its assets
+│   │   └── listen.go           # loopback-only listener, per-start token
+│   ├── desktop/                # native window (Wails, -tags desktop), prefs, log
+│   ├── shellenv/               # environment of the user's login shell
 │   ├── runner/
 │   │   ├── runner.go           # Run, RunConcurrent, RunWithDeps, RunConcurrentWithDeps, follow-ups
 │   │   ├── processgroup_*.go   # cancellation: SIGTERM then SIGKILL, optionally the whole process tree
@@ -642,6 +673,8 @@ projector/
 │   │   └── output.go           # thread-safe prefixed + colored output writer
 │   └── editor/
 │       └── editor.go           # $VISUAL / $EDITOR / fallback resolution
+├── web/                        # dashboard frontend: Svelte + TypeScript, embedded with -tags embedui
+├── packaging/                  # app icon and macOS bundle files
 ├── .goreleaser.yaml
 ├── Makefile
 ├── go.mod
@@ -655,6 +688,7 @@ projector/
 | `github.com/spf13/cobra` | CLI framework |
 | `gopkg.in/yaml.v3` | YAML parsing and serialization |
 | `github.com/fatih/color` | Colored terminal output |
+| `github.com/wailsapp/wails/v3` | Desktop window (only in `-tags desktop` builds) |
 
 ## License
 

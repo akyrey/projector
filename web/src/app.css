@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #0f1218);
+  --panel: light-dark(#ffffff, #161b23);
+  --panel-2: light-dark(#f1f3f6, #1d232d);
+  --border: light-dark(#dde1e7, #2a323e);
+  --text: light-dark(#1c2330, #e5e9f0);
+  --muted: light-dark(#5d6a7c, #8b97a8);
+  --accent: light-dark(#6d28d9, #a78bfa);
+  --accent-text: light-dark(#ffffff, #17112b);
+  --accent-soft: light-dark(#ede9fe, #2a2147);
+  --danger: light-dark(#c81e1e, #f87171);
+  --danger-soft: light-dark(#fde8e8, #3a1717);
+  --warn: light-dark(#a04a07, #f5a83b);
+  --warn-soft: light-dark(#fef3c7, #3a2a0a);
+  --ok: light-dark(#15803d, #34d399);
+  --info: light-dark(#1d5fd1, #7eaaf7);
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --radius: 6px;
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  font: 13px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+h1, h2, h3, p { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid var(--border); background: var(--panel); border-radius: var(--radius);
+  padding: 5px 12px; cursor: pointer; white-space: nowrap;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.danger { border-color: var(--danger); color: var(--danger); }
+button.ghost { border-color: transparent; background: transparent; }
+button.ghost:hover:not(:disabled) { background: var(--panel-2); }
+input, select {
+  border: 1px solid var(--border); background: var(--panel); border-radius: var(--radius); padding: 5px 8px;
+}
+:is(button, input, select, summary, pre, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+code, .mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--muted); }
+.err-box, .warn-box { border: 1px solid var(--danger); background: var(--danger-soft); border-radius: var(--radius); padding: 8px 12px; overflow-wrap: anywhere; }
+.warn-box { border-color: var(--warn); background: var(--warn-soft); }
+.output {
+  color-scheme: dark; margin: 0; padding: 10px 12px; overflow: auto;
+  background: #0b0f17; color: #d7dce6; border-radius: var(--radius);
+  font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+dialog {
+  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 18px; width: min(480px, calc(100vw - 32px)); box-shadow: 0 20px 50px rgb(0 0 0 / 0.3);
+}
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: rgb(0 0 0 / 0.4); overflow: hidden; overscroll-behavior: contain; }
+dialog h1 { font-size: 16px; }
+dialog form { display: flex; flex-direction: column; gap: 12px; }
+.buttons { display: flex; justify-content: flex-end; gap: 8px; }

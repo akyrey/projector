@@ -59,10 +59,6 @@ jobs:
         if: ${{ !inputs.skipTests }}
         run: go test -v -count=1 -race -shuffle=on -coverprofile=coverage.txt ./...
 
-      - name: Frontend Test
-        if: ${{ !inputs.skipTests }}
-        run: node internal/web/testdata/graph_test.js
-
       - name: Go Benchmark
         if: ${{ !inputs.skipTests }}
         run: go test -v -shuffle=on -run=- -bench=. -benchtime=1x ./...
@@ -75,3 +71,78 @@ jobs:
           token: ${{secrets.CODECOV_TOKEN}}
           file: ./coverage.txt
           fail_ci_if_error: false
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          check-latest: true
+
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Type Check
+        run: make check-web
+
+      - name: Unit Test
+        run: make test-web
+
+      - name: Browser Test
+        run: |
+          (cd web && npx playwright install --with-deps chromium)
+          make e2e
+
+  desktop:
+    # The window needs CGO and the platform's web view, so it builds natively.
+    name: Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          check-latest: true
+
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install GTK and WebKit
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: Vet
+        run: go vet -tags desktop ./internal/desktop ./internal/cli
+
+      - name: Build the app (macOS)
+        if: runner.os == 'macOS'
+        run: make desktop DESKTOP_ARCHS="arm64 amd64" && codesign --verify bin/Projector.app
+
+      - name: Build the app (Linux)
+        if: runner.os == 'Linux'
+        run: make web && go build -tags 'embedui desktop' -o bin/projector ./cmd/projector

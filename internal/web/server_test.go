@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/akyrey/projector/internal/app"
@@ -23,6 +24,12 @@ import (
 )
 
 const token = "s3cret"
+
+// testUI stands in for the built frontend.
+var testUI = fstest.MapFS{
+	"index.html":    {Data: []byte("<html><head></head><body>dashboard</body></html>")},
+	"assets/app.js": {Data: []byte("export {}")},
+}
 
 type env struct {
 	t      *testing.T
@@ -62,7 +69,7 @@ func newEnvWith(t *testing.T, dockerErr error, opts ...web.Option) *env {
 		return out, nil
 	}
 
-	s := web.New(a, token, append([]web.Option{web.WithContainerLister(lister)}, opts...)...)
+	s := web.New(a, token, append([]web.Option{web.WithContainerLister(lister), web.WithUI(testUI)}, opts...)...)
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() {
 		srv.Close()
@@ -146,7 +153,7 @@ func TestAuth(t *testing.T) {
 		want   int
 	}{
 		{"page needs no token", "/", nil, http.StatusOK},
-		{"assets need no token", "/static/app.js", nil, http.StatusOK},
+		{"assets need no token", "/assets/app.js", nil, http.StatusOK},
 		{"api without token", "/api/projects", nil, http.StatusUnauthorized},
 		{"api with wrong token", "/api/projects", map[string]string{"Authorization": "Bearer nope"}, http.StatusUnauthorized},
 		{"api with token", "/api/projects", map[string]string{"Authorization": "Bearer " + token}, http.StatusOK},

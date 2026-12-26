@@ -21,3 +21,9 @@ coverage.out
 # OS
 .DS_Store
 Thumbs.db
+
+# Frontend
+/web/build/
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/

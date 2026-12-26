@@ -1,5 +1,5 @@
 // Package web serves the projector dashboard: a JSON API over the app layer,
-// live run output as server-sent events, and the embedded frontend.
+// live run output as server-sent events, and the built frontend (see WithUI).
 //
 // The server is meant for the local machine only: it rejects foreign Host
 // headers and requires a per-start token as a bearer header on the API (see
@@ -7,9 +7,7 @@
 package web
 
 import (
-	"bytes"
 	"context"
-	"embed"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -21,9 +19,6 @@ import (
 	"github.com/akyrey/projector/internal/runs"
 	"github.com/akyrey/projector/internal/status"
 )
-
-//go:embed static
-var embedded embed.FS
 
 // infoTimeout bounds each info item of a project.
 const infoTimeout = 30 * time.Second
@@ -58,6 +53,9 @@ type Server struct {
 	listContainers ContainerLister
 	runOpts        []runs.Option
 	extraHead      string
+	ui             fs.FS // nil in builds without the frontend
+	info           AppInfo
+	pickFolder     FolderPicker
 	handler        http.Handler
 
 	closeOnce sync.Once
@@ -81,17 +79,15 @@ func New(a *app.App, token string, opts ...Option) *Server {
 }
 
 func (s *Server) routes() http.Handler {
-	static, err := fs.Sub(embedded, "static")
-	if err != nil {
-		panic(err) // the embedded tree is fixed at build time
-	}
-
 	mux := http.NewServeMux()
-	mux.Handle("GET /{$}", s.servePage(static))
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	s.pageRoutes(mux)
 
+	mux.HandleFunc("GET /api/app", s.appInfo)
+	mux.HandleFunc("POST /api/pick-folder", s.pickProjectFolder)
 	mux.HandleFunc("GET /api/projects", s.listProjects)
+	mux.HandleFunc("POST /api/projects", s.addProject)
 	mux.HandleFunc("GET /api/projects/{name}", s.projectDetail)
+	mux.HandleFunc("DELETE /api/projects/{name}", s.removeProject)
 	mux.HandleFunc("GET /api/projects/{name}/info", s.projectInfo)
 	mux.HandleFunc("GET /api/graph", s.graph)
 
@@ -115,21 +111,6 @@ func (s *Server) Running() int { return s.runs.Running() }
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.closeOnce.Do(func() { close(s.closing) })
 	return s.runs.Shutdown(ctx)
-}
-
-func (s *Server) servePage(static fs.FS) http.Handler {
-	page, err := fs.ReadFile(static, "index.html")
-	if err != nil {
-		panic(err) // the embedded tree is fixed at build time
-	}
-	page = bytes.Replace(page, []byte("</head>"), []byte(s.extraHead+"</head>"), 1)
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if _, err := w.Write(page); err != nil {
-			log.Printf("write response: %v", err)
-		}
-	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -13,22 +13,35 @@ DESKTOP_ARCHS ?= $(shell go env GOARCH)
 DESKTOP_ENV   := CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) \
 	CGO_CFLAGS=-mmacosx-version-min=$(MACOS_MIN) CGO_LDFLAGS=-mmacosx-version-min=$(MACOS_MIN)
 
-.PHONY: all build desktop icon install test test-js test-race test-cover lint vet fmt clean help
+.PHONY: all build build-cli web desktop icon install test test-web check-web e2e test-race test-cover lint vet fmt clean help
 
 ## all: build the binary (default target)
 all: build
 
-## build: compile the binary to ./bin/projector
-build:
+web/node_modules: web/package.json web/package-lock.json
+	cd web && npm ci
+	@touch web/node_modules
+
+## web: build the dashboard's frontend into web/build (needs node)
+web: web/node_modules
+	cd web && npm run build
+
+## build: compile the binary, with the dashboard, to ./bin/projector (needs node)
+build: web
+	@mkdir -p bin
+	go build -tags embedui -ldflags "$(LDFLAGS)" -o bin/$(BINARY) $(CMD)
+
+## build-cli: compile the binary without the dashboard's page
+build-cli:
 	@mkdir -p bin
 	go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) $(CMD)
 
 ## desktop: build bin/Projector.app (macOS; DESKTOP_ARCHS="arm64 amd64" for a universal app)
-desktop:
+desktop: web
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	for arch in $(DESKTOP_ARCHS); do \
-		GOARCH=$$arch $(DESKTOP_ENV) go build -tags desktop -ldflags "$(LDFLAGS)" \
+		GOARCH=$$arch $(DESKTOP_ENV) go build -tags 'embedui desktop' -ldflags "$(LDFLAGS)" \
 			-o bin/projector-desktop-$$arch $(CMD) || exit 1; \
 	done
 	lipo -create -output $(APP)/Contents/MacOS/$(BINARY) $(foreach arch,$(DESKTOP_ARCHS),bin/projector-desktop-$(arch))
@@ -41,16 +54,24 @@ icon:
 	packaging/icon/build.sh
 
 ## install: install the binary to $GOPATH/bin (or ~/go/bin)
-install:
-	go install -ldflags "$(LDFLAGS)" $(CMD)
+install: web
+	go install -tags embedui -ldflags "$(LDFLAGS)" $(CMD)
 
 ## test: run all tests
 test:
 	go test ./...
 
-## test-js: run the dashboard's frontend tests (needs node)
-test-js:
-	node internal/web/testdata/graph_test.js
+## test-web: run the frontend's unit tests (needs node)
+test-web: web/node_modules
+	cd web && npm test
+
+## check-web: type-check the frontend (needs node)
+check-web: web/node_modules
+	cd web && npm run check -- --fail-on-warnings
+
+## e2e: run the browser tests against `projector serve` (needs node)
+e2e: build
+	cd web && npx playwright test
 
 ## test-race: run tests with the race detector
 test-race:
@@ -81,7 +102,7 @@ tidy:
 
 ## clean: remove build artifacts
 clean:
-	rm -rf bin/ coverage.out
+	rm -rf bin/ web/build/ coverage.out
 
 ## help: print this help
 help:

@@ -30,10 +30,7 @@ func (s *Server) listRuns(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	var req startRunRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request: %v", err))
+	if !decodeBody(w, r, &req) {
 		return
 	}
 	if req.Project == "" || req.Command == "" {

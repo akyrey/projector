@@ -9,11 +9,16 @@ before:
   hooks:
     - go mod tidy
     - go mod verify
+    - npm --prefix web ci
+    - npm --prefix web run build
 
 builds:
   - id: projector
     main: ./cmd/projector
     binary: projector
+    # Embed the dashboard built by the hooks above.
+    tags:
+      - embedui
     # Embed version at build time via the same ldflags used in the Makefile.
     ldflags:
       - -s -w -X main.version={{.Version}}

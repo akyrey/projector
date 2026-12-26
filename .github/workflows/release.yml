@@ -32,6 +32,13 @@ jobs:
           go-version: 'stable'
           check-latest: true
 
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
       # Fails the release when CHANGELOG.md has no section for this tag.
       - name: Extract release notes
         run: ./scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"

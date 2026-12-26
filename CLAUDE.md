@@ -11,9 +11,13 @@ from a hierarchy of YAML config files (global → ancestor dirs → cwd).
 ## Build & test
 
 ```bash
-make build        # build ./bin/projector
+make build        # build ./bin/projector with the frontend embedded (needs node)
+make build-cli    # the same without the frontend
+make desktop      # build bin/Projector.app (macOS)
 make test         # go test ./...
-make test-js      # node tests for the dashboard's graph layout
+make test-web     # vitest for web/src/lib
+make check-web    # svelte-check
+make e2e          # Playwright against the real binary
 make test-race    # go test -race ./...
 make test-cover   # coverage report
 make vet          # go vet ./...
@@ -21,7 +25,8 @@ make fmt          # gofmt -w -s .
 make tidy         # go mod tidy && go mod verify
 ```
 
-Always run `make test-race` before committing. All tests must pass.
+Always run `make test-race` before committing, and `make check-web test-web e2e`
+when `web/` or `internal/web` changed. All tests must pass.
 
 ## Project layout
 
@@ -36,9 +41,13 @@ internal/
   state/                    # machine-local state (applied once steps)
   status/                   # git / docker / once-step status for `projector status`
   runs/                     # background runs for the dashboard: output buffer + subscribers
-  web/                      # `projector serve`: JSON API, SSE, auth, embedded frontend
+  web/                      # dashboard server: JSON API, SSE, auth
+  desktop/                  # the dashboard in a native window (Wails, -tags desktop)
+  shellenv/                 # environment of the user's login shell
   editor/                   # $EDITOR integration
   fsutil/                   # atomic file writes (config and state files)
+web/                        # frontend: Svelte 5 + TypeScript + Vite (Go package ui)
+packaging/                  # app icon, macOS bundle files
 ```
 
 Packages follow standard Go layout: `cmd/` for binaries, `internal/` for all
@@ -57,8 +66,10 @@ application code (not intended to be imported by external packages).
   nearest `.projector.yaml`; never home or above). Once-step state is still keyed
   by `Loader.ProjectRoot`, which only looks at `.projector.yaml`.
 - **`internal/web`** is HTTP only: it validates input, calls `app`, and shapes
-  JSON. Its frontend in `static/` is embedded, vanilla JS with no build step;
-  render data with `textContent`, never `innerHTML`.
+  JSON. The frontend comes in through `WithUI`; never use `{@html}` in it.
+- **`internal/desktop`** wraps `web.Server` in a window. Only files that import
+  Wails carry the `desktop` tag, so the rest is tested by `go test ./...`. CLI
+  releases are built without it and stay CGO-free.
 - **`internal/runs`** tracks runs without knowing what they execute (`runs.Func`).
 - **`internal/config`** is pure data: types, YAML serialisation, and the merge
   algorithm. It has no knowledge of CLI flags or execution.
@@ -68,10 +79,11 @@ application code (not intended to be imported by external packages).
   project dir under `$XDG_STATE_HOME/projector`. It knows nothing of config.
 - **`internal/status`** gathers git and docker state; pending once-step counts
   come in through an injected `PendingFunc`, so it imports neither config nor state.
-- Dependencies flow inward: `cli → app, web, config, project, runner, editor,
-  state, status`; `web → app, runs, runner, status`; `app → config, project,
+- Dependencies flow inward: `cli → app, web, desktop, config, project, runner, editor,
+  state, status`; `web → app, runs, status`; `desktop → app, web, config, state,
+  shellenv, fsutil`; `app → config, project,
   runner, state, status`; `config, state → fsutil`. Inner packages must not
-  import `cli`, `web` or `app`.
+  import `cli`, `desktop`, `web` or `app`.
 
 ## Config types
 
@@ -378,11 +390,33 @@ output; sent first, after lagging, and before `end`), `output` (a chunk), `end`
 (final `runs.Info`). Chunks are cut on UTF-8 rune boundaries (`splitUTF8`).
 `GET /api/graph` returns `App.Graph`: every `^project:command` edge of the
 registered projects (aliases skipped, unregistered targets kept, config errors
-per project). The frontend lays it out in `static/graph.js` (`layoutGraph`, a
-pure function also loaded by node in `testdata/graph_test.js`; keep it free of
-DOM access). `App.Info` caps output (`cappedWriter`, stops the command when full) and
+per project). The frontend lays it out in `web/src/lib/graph.ts` (pure, unit
+tested). `App.Info` caps output (`cappedWriter`, stops the command when full) and
 concurrency (`infoSlots`). Tests use `web.WithContainerLister` to avoid docker
 and `web.WithMaxRunning` for limits.
+
+## Frontend
+
+`web/` is built into `web/build` and embedded with `-tags embedui`; without the
+tag `ui.UI()` is nil and the server shows a placeholder page, so Go tests need no
+Node. State lives in `lib/store.svelte.ts`, logic without DOM access in other
+`lib/` files with a vitest next to them. The CSP forbids inline styles and
+`data:` URLs: use `style:` directives and files. Effects that depend on a run's
+id must go through a `$derived` id (see `OutputPane.svelte`): run objects are
+replaced on every status change. Wording is for people who don't use a terminal
+("one-time step", not "once").
+
+## Desktop app
+
+`projector desktop`, or the binary started from an `.app` bundle
+(`desktop.LaunchedFromBundle`), opens a Wails window whose asset handler is the
+same `web.Server` as `serve`, so no port is opened. `/wails/runtime.js` is added
+to the page with `web.WithHead`: without it Wails never reports the page ready.
+`UseShellEnvironment` runs `$SHELL -ilc` to get the user's PATH, sets it for this
+process (git and docker lookups, `XDG_*`) before the config loader is created,
+and gives `app.WithEnviron` a lookup per project directory, so per-project tool
+versions apply. `mayQuit` guards both quitting and closing the window while
+commands run.
 
 ## Error handling
 
@@ -429,6 +463,7 @@ Keep the dependency count low. Current direct deps:
 | `github.com/spf13/cobra` | CLI |
 | `gopkg.in/yaml.v3` | Config parsing |
 | `github.com/fatih/color` | Colored output |
+| `github.com/wailsapp/wails/v3` | Desktop window (`-tags desktop` only) |
 
 Do not add a dependency when the standard library suffices.
 

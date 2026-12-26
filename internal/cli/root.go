@@ -106,7 +106,7 @@ Examples:
 	root.AddCommand(newListCmd(d))
 	root.AddCommand(newProjectCmd(d))
 	root.AddCommand(newStatusCmd(d))
-	root.AddCommand(newServeCmd(d))
+	root.AddCommand(newServeCmd(d, version))
 	root.AddCommand(newDesktopCmd(version))
 	root.AddCommand(newConfigCmd(d))
 	root.AddCommand(newCompletionCmd(root))

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/akyrey/projector/internal/web"
+	ui "github.com/akyrey/projector/web"
 )
 
 const (
@@ -24,7 +25,7 @@ const (
 	readHeaderTimeout = 10 * time.Second
 )
 
-func newServeCmd(d *deps) *cobra.Command {
+func newServeCmd(d *deps, version string) *cobra.Command {
 	var addr string
 	var open bool
 
@@ -56,7 +57,7 @@ Examples:
 				return err
 			}
 
-			dashboard := web.New(d.app, token)
+			dashboard := web.New(d.app, token, web.WithUI(ui.UI()), web.WithAppInfo(web.AppInfo{Version: version}))
 			srv := &http.Server{Handler: dashboard, ReadHeaderTimeout: readHeaderTimeout}
 
 			url := fmt.Sprintf("http://%s/#token=%s", ln.Addr(), token)

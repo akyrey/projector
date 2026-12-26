@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 
 	"github.com/akyrey/projector/internal/config"
 )
@@ -15,9 +16,11 @@ var ErrNotFound = errors.New("project not found")
 // ErrAlreadyExists is returned when trying to add a project that is already registered.
 var ErrAlreadyExists = errors.New("project already exists")
 
-// Registry manages named projects stored in the global config.
+// Registry manages named projects stored in the global config. It is safe for
+// concurrent use.
 type Registry struct {
 	loader *config.Loader
+	mu     sync.Mutex // serialises read-modify-write within this process
 }
 
 // NewRegistry creates a Registry using the given Loader.
@@ -33,6 +36,9 @@ func (r *Registry) Add(name, path string) error {
 	if err != nil {
 		return fmt.Errorf("resolve path: %w", err)
 	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
 	cfg, err := r.loader.LoadGlobal()
 	if err != nil {
@@ -59,6 +65,9 @@ func (r *Registry) Add(name, path string) error {
 // Remove deletes the project with the given name from the global config.
 // Returns ErrNotFound if the project does not exist.
 func (r *Registry) Remove(name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	cfg, err := r.loader.LoadGlobal()
 	if err != nil {
 		return fmt.Errorf("load global config: %w", err)

@@ -9,8 +9,23 @@ add a section before pushing a tag.
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop app** (`make desktop`, macOS for now): the dashboard in its own
+  window, for people who would rather not use a terminal. No port is opened.
+  Commands get the environment of your login shell, started in the project's
+  folder, so they find the same tools as in a terminal. Quitting while commands
+  run asks first, then stops them.
+- Projects can be added to and removed from the dashboard.
+- `make build`, `make install` and releases build the dashboard with Node. `go
+  install` and `make build-cli` give a binary without its page.
+
 ### Changed
 
+- The dashboard has a new interface: commands are listed with their description
+  first and the shell command under Details, extra arguments belong to one
+  command, a running command can be stopped from its row, and output can be
+  copied.
 - `projector list` prints one line per command, with aliases next to the
   command they stand for instead of repeated as separate entries. `projector
   list <command>` shows one full definition and `projector list -v` all of

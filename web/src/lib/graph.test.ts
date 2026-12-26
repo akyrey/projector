@@ -1,9 +1,9 @@
-// Run with: node internal/web/testdata/graph_test.js (make test-js)
-"use strict";
-const assert = require("node:assert/strict");
-const { layoutGraph } = require("../static/graph.js");
+import assert from 'node:assert/strict';
+import { test } from 'vitest';
+import { layoutGraph } from './graph';
+import type { GraphEdge } from './types';
 
-const edge = (from, to, cmd = "start") => ({ from, fromCommand: cmd, to, toCommand: cmd });
+const edge = (from: string, to: string, cmd = "start"): GraphEdge => ({ from, fromCommand: cmd, to, toCommand: cmd });
 
 // Mirrors the work setup: webshop → core-api → core/payment/wallet/sso …, all → traefik.
 const projects = ["core", "core-api", "payment", "sso", "totalizer", "traefik", "wallet", "webshop", "donezo"];
@@ -16,7 +16,7 @@ const edges = [
   edge("core-api", "core", "update"),
 ];
 
-const tests = {
+const tests: Record<string, () => void> = {
   "dependents sit above their dependencies"() {
     const g = layoutGraph(projects, edges, "start");
     const row = Object.fromEntries(g.nodes.map((n) => [n.id, n.row]));
@@ -33,12 +33,12 @@ const tests = {
     const all = layoutGraph(projects, edges, null);
     const pairs = all.edges.map((e) => `${e.from}>${e.to}`);
     assert.equal(new Set(pairs).size, pairs.length);
-    assert.deepEqual(all.edges.find((e) => e.from === "core-api" && e.to === "core").commands, ["start→start", "update→update"]);
+    assert.deepEqual(all.edges.find((e) => e.from === "core-api" && e.to === "core")?.commands, ["start→start", "update→update"]);
   },
   "unregistered targets are flagged as missing"() {
     const g = layoutGraph(["api"], [edge("api", "ghost")], "start");
-    assert.equal(g.nodes.find((n) => n.id === "ghost").missing, true);
-    assert.equal(g.nodes.find((n) => n.id === "api").missing, false);
+    assert.equal(g.nodes.find((n) => n.id === "ghost")?.missing, true);
+    assert.equal(g.nodes.find((n) => n.id === "api")?.missing, false);
   },
   "nodes in a row do not overlap and fit the canvas"() {
     const g = layoutGraph(projects, edges, "start");
@@ -65,7 +65,7 @@ const tests = {
       ["cycle", [edge("a", "b"), edge("b", "a")]],
       ["self-edge next to an edge", [edge("a", "a"), edge("a", "b")]],
       ["cycle below a chain", [edge("top", "a"), edge("a", "b"), edge("b", "a")]],
-    ]) {
+    ] as [string, GraphEdge[]][]) {
       const g = layoutGraph(["a", "b", "top"], es, "start");
       const rows = new Set(g.nodes.map((n) => n.row));
       const maxRow = Math.max(...rows);
@@ -76,14 +76,4 @@ const tests = {
   },
 };
 
-let failed = 0;
-for (const [name, fn] of Object.entries(tests)) {
-  try {
-    fn();
-    console.log(`ok   ${name}`);
-  } catch (e) {
-    failed++;
-    console.log(`FAIL ${name}\n     ${e.message}`);
-  }
-}
-process.exitCode = failed ? 1 : 0;
+for (const [name, fn] of Object.entries(tests)) test(name, fn);
